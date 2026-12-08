@@ -322,7 +322,7 @@ private:
 			D01 = (cell >> 14) & 1;
 			D02 = (cell >> 13) & 1;
 			D03 = cell & 0xff;
-			D04 = cell & 0x1f;
+			D04 = (cell >> 8) & 0x1f;
 		}
 	}
 
@@ -888,12 +888,13 @@ private:
 			}
 			if (key & 0x30) {
 				int x, y;
-				get_cursor(&x, &y);  // pumps the events SDL_GetMouseState needs
-				uint32_t buttons = SDL_GetMouseState(NULL, NULL);
-				if (!buttons)
+				bool from_pointer = last_key_from_pointer();
+				get_cursor(&x, &y);
+				uint32_t buttons = pointer_buttons();
+				if (!buttons && !from_pointer)
 					D01 = (key & 0x10) ? 0x10 : 0x20;  // Enter or the cancel key
 				else
-					move_input_click(buttons & SDL_BUTTON_LMASK, x, y);
+					move_input_click(buttons ? ((buttons & SDL_BUTTON_LMASK) != 0) : ((key & 0x10) != 0), x, y);
 				return;
 			}
 			update_map_marker();
@@ -1218,15 +1219,24 @@ private:
 		VAR_TROOP_COUNT_FULL = VAR_TROOP_COUNT;
 		draw_troop_counts();
 
-		set_cursor(99, 223);
+		int cx = 99, cy = 223;
+		int seen_x = 0, seen_y = 0;
+		get_cursor(&seen_x, &seen_y);
+		set_cursor(cx, cy);
 		const TroopButton* hover = nullptr;
 
 		while (!terminate) {
+			uint8_t key = get_key();
 			int mx, my;
 			get_cursor(&mx, &my);
-			uint8_t key = get_key();
+			if (mouse_move_enabled || mx != seen_x || my != seen_y || last_key_from_pointer()) {
+				cx = mx;
+				cy = my;
+				seen_x = mx;
+				seen_y = my;
+			}
 
-			const TroopButton* under_cursor = troop_button_at(mx, my);
+			const TroopButton* under_cursor = troop_button_at(cx, cy);
 			if (under_cursor != hover) {
 				if (hover)
 					draw_troop_button(TROOP_BUTTON_NORMAL_X, *hover);
@@ -1245,11 +1255,13 @@ private:
 			}
 			if (!(key & 0x10)) {
 				// Direction keys jump the pointer between the six buttons.
-				if (key & 1) my -= 48;
-				if (key & 2) my += 48;
-				if (key & 4) mx -= 32;
-				if (key & 8) mx += 32;
-				set_cursor(std::clamp(mx, 35, 99), std::clamp(my, 223, 271));
+				if (key & 1) cy -= 48;
+				if (key & 2) cy += 48;
+				if (key & 4) cx -= 32;
+				if (key & 8) cx += 32;
+				cx = std::clamp(cx, 35, 99);
+				cy = std::clamp(cy, 223, 271);
+				set_cursor(cx, cy);
 				wait_key_release(0x0f);
 				continue;
 			}
@@ -1309,7 +1321,9 @@ private:
 		if (b.step > 0) {
 			if (VAR_UNASSIGNED_TROOPS < step)
 				step = VAR_UNASSIGNED_TROOPS;
-			if (static_cast<uint16_t>(VAR_TROOP_COUNT_FULL + step) >= VAR_TROOP_LIMIT)
+			if (VAR_TROOP_COUNT_FULL >= VAR_TROOP_LIMIT)
+				step = 0;
+			else if (static_cast<uint32_t>(VAR_TROOP_COUNT_FULL) + step > VAR_TROOP_LIMIT)
 				step = VAR_TROOP_LIMIT - VAR_TROOP_COUNT_FULL;
 			VAR_TROOP_COUNT_FULL += step;
 			VAR_UNASSIGNED_TROOPS -= step;
@@ -1320,7 +1334,7 @@ private:
 			VAR_UNASSIGNED_TROOPS += step;
 		}
 		// A unit never drops below one student.
-		if (VAR_TROOP_COUNT_FULL == 0) {
+		if (VAR_TROOP_COUNT_FULL == 0 && VAR_UNASSIGNED_TROOPS > 0) {
 			VAR_TROOP_COUNT_FULL = 1;
 			VAR_UNASSIGNED_TROOPS--;
 		}
@@ -1972,7 +1986,11 @@ private:
 		if (map_current_area >= 1 && map_current_area != amap_loaded_page)
 			load_amap_page(map_current_area);
 		clear_map_layers();
-		map_out_of_bounds_tile = CELL_EMPTY;
+		map_out_of_bounds_tile = data[SAVE_OFF_OOB_TILE];
+		path.clear();
+		key_last_mode = -1;
+		map_view_drawn = false;
+		map_sprite_drawn = false;
 		reset_map_overview();
 
 		mako->play_music(get_le16(data, SAVE_OFF_MUSIC));

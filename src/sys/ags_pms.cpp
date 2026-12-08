@@ -10,6 +10,9 @@
 
 CG AGS::load_pms(int page, const std::vector<uint8_t>& data, bool set_palette, int transparent, uint8_t flags)
 {
+	if (data.size() < 0x320)
+		return CG();
+
 	// ヘッダ取得
 	int sx = data[0x0] | (data[0x1] << 8);
 	int sy = data[0x2] | (data[0x3] << 8);
@@ -17,6 +20,8 @@ CG AGS::load_pms(int page, const std::vector<uint8_t>& data, bool set_palette, i
 	int ey = data[0x6] | (data[0x7] << 8);
 	int width = ex - sx + 1;
 	int height = ey - sy + 1;
+	if (width <= 0 || height <= 0)
+		return CG();
 	uint16_t mask = data[0xa] | (data[0xb] << 8);
 
 	if (flags & CG_GET_PALETTE) {
@@ -80,6 +85,8 @@ CG AGS::load_pms(int page, const std::vector<uint8_t>& data, bool set_palette, i
 
 	// Extract pixel data
 	CG cg(sx, sy, width, height);
+	if (!cg.surface())
+		return cg;
 	if (transparent >= 0) {
 		sdl::SetSurfaceColorKey(cg.surface(), true, transparent);
 	}
@@ -101,27 +108,33 @@ CG AGS::load_pms(int page, const std::vector<uint8_t>& data, bool set_palette, i
 
 			uint8_t d1 = data[p++];
 			if (d1 == 0xff) {
-				int length = data[p++] + 3;
+				if (p >= data.size()) return cg;
+				int length = std::min(static_cast<int>(data[p++]) + 3, width - x);
 				memcpy(buf[0].data() + x, buf[1].data() + x, length);
 				x += length;
 			} else if (d1 == 0xfe) {
-				int length = data[p++] + 3;
+				if (p >= data.size()) return cg;
+				int length = std::min(static_cast<int>(data[p++]) + 3, width - x);
 				memcpy(buf[0].data() + x, buf[2].data() + x, length);
 				x += length;
 			} else if (d1 == 0xfd) {
-				int length = data[p++] + 4;
+				if (p + 2 > data.size()) return cg;
+				int length = std::min(static_cast<int>(data[p++]) + 4, width - x);
 				uint8_t d2 = data[p++];
 				memset(buf[0].data() + x, d2, length);
 				x += length;
 			} else if (d1 == 0xfc) {
+				if (p + 3 > data.size()) return cg;
 				int length = data[p++] + 3;
 				uint8_t d2 = data[p++];
 				uint8_t d3 = data[p++];
-				for(int i = 0; i < length; i++) {
+				for (int i = 0; i < length && x < width; i++) {
 					buf[0][x++] = d2;
-					buf[0][x++] = d3;
+					if (x < width)
+						buf[0][x++] = d3;
 				}
 			} else if (d1 == 0xfb || d1 == 0xfa || d1 == 0xf9 || d1 == 0xf8) {
+				if (p >= data.size()) return cg;
 				buf[0][x++] = data[p++];
 			} else {
 				buf[0][x++] = d1;

@@ -9,6 +9,8 @@
 	[ MAKO ]
 */
 
+#include <atomic>
+#include <stdlib.h>
 #include <memory>
 #include <string>
 #include <vector>
@@ -135,15 +137,26 @@ std::vector<uint8_t> pcm_src;
 int pcm_loops;
 bool pcm_input_finished;
 
+bool g_audio_paused = false;
+std::atomic<bool> g_fm_active{false};
+std::atomic<bool> g_music_active{false};
+std::atomic<bool> g_music_playing{false};
+std::atomic<bool> g_pcm_playing{false};
+std::atomic<int> g_fm_mark{0};
+std::atomic<int> g_fm_loop{0};
+
 void mix_pcm(Uint8* out, int len)
 {
 	while (SDL_AudioStreamAvailable(pcm_stream) < len && !pcm_input_finished) {
-		if (pcm_loops == 0) {
+		if (pcm_loops == 0 || pcm_src.empty()) {
 			SDL_AudioStreamFlush(pcm_stream);
 			pcm_input_finished = true;
 			break;
 		}
-		SDL_AudioStreamPut(pcm_stream, pcm_src.data(), static_cast<int>(pcm_src.size()));
+		if (SDL_AudioStreamPut(pcm_stream, pcm_src.data(), static_cast<int>(pcm_src.size())) < 0) {
+			pcm_input_finished = true;
+			break;
+		}
 		if (pcm_loops > 0)
 			pcm_loops--;
 	}
@@ -156,24 +169,47 @@ void mix_pcm(Uint8* out, int len)
 
 void audio_callback(void*, Uint8* stream, int len)
 {
-	SDL_memset(stream, 0, len);
 	if (fm) {
-		int frames = len / 4;
-		int16_t* tmp = SDL_stack_alloc(int16_t, frames * 2);
-		fm->Process(tmp, frames);
-		SDL_MixAudioFormat(stream, reinterpret_cast<Uint8*>(tmp), AUDIO_S16SYS, len, SDL_MIX_MAXVOLUME);
-		SDL_stack_free(tmp);
+		fm->Process(reinterpret_cast<int16_t*>(stream), len / 4);
+		int mark = 0, loop = 0;
+		fm->get_mark(&mark, &loop);
+		g_fm_mark.store(mark, std::memory_order_relaxed);
+		g_fm_loop.store(loop, std::memory_order_relaxed);
+	} else {
+		SDL_memset(stream, 0, len);
 	}
-	if (music)
+	if (music) {
 		music->mix(stream, len);
-	if (pcm_stream)
+		g_music_playing.store(music->is_playing(), std::memory_order_relaxed);
+	}
+	if (pcm_stream) {
 		mix_pcm(stream, len);
+		g_pcm_playing.store(!pcm_input_finished || SDL_AudioStreamAvailable(pcm_stream) > 0, std::memory_order_relaxed);
+	} else {
+		g_pcm_playing.store(false, std::memory_order_relaxed);
+	}
 #ifdef SYSTEM3_EMBEDDED
     int peak = audio_peak.load();
     const auto *samples = reinterpret_cast<const int16_t *>(stream);
     for (int i=0; i<len/2; ++i) peak = std::max(peak, std::abs(int(samples[i])));
     audio_peak = peak;
 #endif
+}
+
+static void system3_open_audio_device()
+{
+	if (g_device)
+		return;
+	SDL_AudioSpec want;
+	SDL_zero(want);
+	want.freq = SAMPLE_RATE;
+	want.format = AUDIO_S16SYS;
+	want.channels = 2;
+	want.samples = 2048;
+	want.callback = &audio_callback;
+	g_device = SDL_OpenAudioDevice(nullptr, 0, &want, &g_device_spec, 0);
+	if (g_device)
+		SDL_PauseAudioDevice(g_device, g_audio_paused ? 1 : 0);
 }
 
 } // namespace
@@ -203,24 +239,13 @@ MAKO::MAKO(const Config& config, const GameId& game_id) :
 	awav.open("AWAV.DAT");
 	amse.open("AMSE.DAT");
 	mda.open("AMUS.MDA");
-	for (int i = 1; i <= 99; i++)
+	for (int i = 0; i <= 99; i++)
 		cd_track[i] = 0;
 
 	SDL_InitSubSystem(SDL_INIT_AUDIO);
-	SDL_AudioSpec want;
-	SDL_zero(want);
-	want.freq = SAMPLE_RATE;
-	want.format = AUDIO_S16SYS;
-	want.channels = 2;
-	want.samples = 4096;
-	want.callback = &audio_callback;
-	g_device = SDL_OpenAudioDevice(nullptr, 0, &want, &g_device_spec, 0);
-	if (!g_device) {
+	system3_open_audio_device();
+	if (!g_device)
 		WARNING("SDL_OpenAudioDevice failed: %s", SDL_GetError());
-		use_fm = false;
-	} else {
-		SDL_PauseAudioDevice(g_device, 0);
-	}
 
 	midi = std::make_unique<MAKOMidi>(config.midi_device);
 	if (!midi->is_available())
@@ -233,10 +258,16 @@ MAKO::~MAKO()
 	stop_pcm();
 	midi.reset();
 
-	if (g_device)
+	if (g_device) {
 		SDL_CloseAudioDevice(g_device);
-	g_device = 0;
-	for (const char* entry : playlist) free(const_cast<char*>(entry));
+		g_device = 0;
+	}
+	g_audio_paused = false;
+#ifndef __EMSCRIPTEN__
+	for (const char* p : playlist)
+		free(const_cast<char*>(p));
+	playlist.clear();
+#endif
 	SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
 
@@ -267,13 +298,19 @@ bool MAKO::load_playlist(const char* path)
 
 void MAKO::play_music(int page)
 {
+	if (page <= 0) {
+		stop_music();
+		return;
+	}
 	if (current_music == page)
 		return;
 
 	stop_music();
 
-	size_t track = page < 100 ? cd_track[page] : 0;
+	size_t track = (page >= 0 && page < 100) ? cd_track[page] : 0;
 	if (track && is_cd_available()) {
+		if (!g_device)
+			return;
 		if (track >= playlist.size() || !playlist[track])
 			return;
 		const char* file = playlist[track];
@@ -293,14 +330,24 @@ void MAKO::play_music(int page)
 			return;
 		SDL_LockAudioDevice(g_device);
 		music = std::move(m);
+		g_music_playing.store(music->is_playing(), std::memory_order_relaxed);
+		g_music_active.store(true, std::memory_order_release);
 		SDL_UnlockAudioDevice(g_device);
 	} else if (use_fm) {
+		if (!g_device)
+			return;
 		std::vector<uint8_t> data = amus.load(page);
-		if (data.empty())
+		if (data.size() < 4 + 9 * 4 ||
+		    (data[0] == 0 && data[1] == 0 && data[2] == 0 && data[3] == 0))
 			return;
 		auto f = std::make_unique<MakoYmfm>(SAMPLE_RATE, std::move(data));
 		SDL_LockAudioDevice(g_device);
 		fm = std::move(f);
+		int mark = 0, loop = 0;
+		fm->get_mark(&mark, &loop);
+		g_fm_mark.store(mark, std::memory_order_relaxed);
+		g_fm_loop.store(loop, std::memory_order_relaxed);
+		g_fm_active.store(true, std::memory_order_release);
 		SDL_UnlockAudioDevice(g_device);
 	} else if (midi->is_available()) {
 		if (!midi->play(game_id, amus, mda, page, next_loop))
@@ -316,6 +363,11 @@ void MAKO::stop_music()
 		SDL_LockAudioDevice(g_device);
 		std::unique_ptr<Music> old_music = std::move(music);
 		std::unique_ptr<MakoYmfm> old_fm = std::move(fm);
+		g_music_active.store(false, std::memory_order_release);
+		g_music_playing.store(false, std::memory_order_relaxed);
+		g_fm_active.store(false, std::memory_order_release);
+		g_fm_mark.store(0, std::memory_order_relaxed);
+		g_fm_loop.store(0, std::memory_order_relaxed);
 		SDL_UnlockAudioDevice(g_device);
 		// old_music/old_fm are destroyed here, outside the lock.
 	}
@@ -326,19 +378,10 @@ void MAKO::stop_music()
 
 bool MAKO::check_music()
 {
-	SDL_LockAudioDevice(g_device);
-	if (fm) {
-		int mark, loop;
-		fm->get_mark(&mark, &loop);
-		SDL_UnlockAudioDevice(g_device);
-		return !loop;
-	}
-	if (music) {
-		bool playing = music->is_playing();
-		SDL_UnlockAudioDevice(g_device);
-		return playing;
-	}
-	SDL_UnlockAudioDevice(g_device);
+	if (g_fm_active.load(std::memory_order_acquire))
+		return !g_fm_loop.load(std::memory_order_relaxed);
+	if (g_music_active.load(std::memory_order_acquire))
+		return g_music_playing.load(std::memory_order_relaxed);
 	return midi->is_playing();
 }
 
@@ -403,19 +446,41 @@ void MAKO::select_sound(BGMDevice dev)
 
 void MAKO::get_mark(int* mark, int* loop)
 {
-	SDL_LockAudioDevice(g_device);
-	if (fm) {
-		fm->get_mark(mark, loop);
-		SDL_UnlockAudioDevice(g_device);
+	if (g_fm_active.load(std::memory_order_acquire)) {
+		*mark = g_fm_mark.load(std::memory_order_relaxed);
+		*loop = g_fm_loop.load(std::memory_order_relaxed);
 		return;
 	}
-	SDL_UnlockAudioDevice(g_device);
 	midi->get_mark(mark, loop);
+}
+
+void system3_set_audio_paused(bool paused)
+{
+	g_audio_paused = paused;
+	if (g_device)
+		SDL_PauseAudioDevice(g_device, paused ? 1 : 0);
+}
+
+void system3_handle_audio_device_removed(uint32_t dev)
+{
+	if (g_device && dev == static_cast<uint32_t>(g_device)) {
+		SDL_CloseAudioDevice(g_device);
+		g_device = 0;
+		system3_open_audio_device();
+	}
+}
+
+void system3_retry_audio_device()
+{
+	if (!g_device && SDL_WasInit(SDL_INIT_AUDIO))
+		system3_open_audio_device();
 }
 
 void MAKO::play_pcm(int page, int loops)
 {
 	stop_pcm();
+	if (!g_device)
+		return;
 
 	SDL_AudioStream* stream = nullptr;
 	std::vector<uint8_t> src;
@@ -434,12 +499,44 @@ void MAKO::play_pcm(int page, int loops)
 		SDL_FreeWAV(wav);
 		stream = SDL_NewAudioStream(spec.format, spec.channels, spec.freq,
 								   g_device_spec.format, g_device_spec.channels, g_device_spec.freq);
+	} else if (game_id.is(GameId::NISE_NAGURI)) {
+		// Zero-terminated 4-bit PCM in AMUS.DAT (にせなぐりまくりたわあ).
+		// An optional "MP" header supplies the frequency in units of 100 Hz.
+		data = amus.load(page);
+		if (data.empty())
+			return;
+		size_t pos = 0;
+		int freq = 8000;
+		if (data.size() >= 16 && data[0] == 'M' && data[1] == 'P' &&
+			data[2] == 100 && data[3] == 0) {
+			freq = (data[4] | (data[5] << 8)) * 100;
+			pos = 16;
+		}
+		if (freq == 0) {
+			WARNING("Invalid PCM freq in AMUS.DAT page %d", page);
+			return;
+		}
+		while (pos < data.size() && data[pos] != 0) {
+			src.push_back(data[pos] & 0xf0);
+			src.push_back((data[pos] & 0x0f) << 4);
+			pos++;
+		}
+		if (pos == data.size()) {
+			WARNING("Unterminated PCM in AMUS.DAT page %d", page);
+			return;
+		}
+		stream = SDL_NewAudioStream(AUDIO_U8, 1, freq,
+								   g_device_spec.format, g_device_spec.channels, g_device_spec.freq);
 	} else {
 		// AMSE形式 (乙女戦記)
 		data = amse.load(page);
-		if (data.empty())
+		if (data.size() < 12)
 			return;
 		uint32_t amse_size = SDL_SwapLE32(*reinterpret_cast<uint32_t*>(&data[8]));
+		if (amse_size > data.size())
+			amse_size = static_cast<uint32_t>(data.size());
+		if (amse_size <= 12)
+			return;
 		// 4-bit PCM -> 8-bit PCM, mono, 8000Hz
 		for (uint32_t i = 12; i < amse_size; i++) {
 			src.push_back(data[i] & 0xf0);
@@ -448,8 +545,11 @@ void MAKO::play_pcm(int page, int loops)
 		stream = SDL_NewAudioStream(AUDIO_U8, 1, 8000,
 								   g_device_spec.format, g_device_spec.channels, g_device_spec.freq);
 	}
-	if (!stream) {
-		WARNING("SDL_NewAudioStream failed: %s", SDL_GetError());
+	if (!stream || src.empty()) {
+		if (stream)
+			SDL_FreeAudioStream(stream);
+		else
+			WARNING("SDL_NewAudioStream failed: %s", SDL_GetError());
 		return;
 	}
 	SDL_LockAudioDevice(g_device);
@@ -457,6 +557,7 @@ void MAKO::play_pcm(int page, int loops)
 	pcm_src = std::move(src);
 	pcm_loops = loops ? loops : -1;
 	pcm_input_finished = false;
+	g_pcm_playing.store(true, std::memory_order_release);
 	SDL_UnlockAudioDevice(g_device);
 }
 
@@ -467,6 +568,7 @@ void MAKO::stop_pcm()
 	pcm_stream = nullptr;
 	pcm_src.clear();
 	pcm_input_finished = false;
+	g_pcm_playing.store(false, std::memory_order_release);
 	SDL_UnlockAudioDevice(g_device);
 	if (old)
 		SDL_FreeAudioStream(old);
@@ -474,12 +576,7 @@ void MAKO::stop_pcm()
 
 bool MAKO::check_pcm()
 {
-	// 再生中でtrue
-	SDL_LockAudioDevice(g_device);
-	bool playing = pcm_stream &&
-		(!pcm_input_finished || SDL_AudioStreamAvailable(pcm_stream) > 0);
-	SDL_UnlockAudioDevice(g_device);
-	return playing;
+	return g_pcm_playing.load(std::memory_order_acquire);
 }
 
 bool MAKO::is_cd_available() const
@@ -490,6 +587,6 @@ bool MAKO::is_cd_available() const
 #ifdef SYSTEM3_EMBEDDED
 int system3_host_audio_peak() { return audio_peak.load(); }
 void system3_host_pause_audio(bool pause) {
-	if (g_device) SDL_PauseAudioDevice(g_device, pause);
+	system3_set_audio_paused(pause);
 }
 #endif

@@ -1,0 +1,21 @@
+	!tests_failed : 0!
+	; Both quoted dialogue and M operands can exceed the legacy text buffers.
+	Y 8, 1:
+	M "A long translated string variable must reach the next command intact.":
+	M a_legacy_bare_string_operand_longer_than_the_original_buffer:
+	'如果这段汉化台词超过固定缓冲区，解释器仍应完整读取台词并继续执行后面的地图指令。用汉字可以验证字节长度与字符个数不同，也能检查台词结尾的引号不会被吞掉。' R
+	!D01 : 1!
+	!D02 : 0!
+	!D03 : 200!
+	!D04 : 17!
+	B 4, 5:
+	N 4, 5:
+	{D01 \ 1: !tests_failed : tests_failed + 1! '[FAIL] cell flag' R}
+	{D03 \ 200: !tests_failed : tests_failed + 1! '[FAIL] cell tile' R}
+	; ADVT2.COM reads these five bits from the low byte (200 & 31).
+	{D04 \ 8: !tests_failed : tests_failed + 1! '[FAIL] Nise Naguri D04' R}
+	H 0, tests_failed: ' tests failed' R
+	!RND : tests_failed!
+	Y 255, 0:
+*default:
+	EOF

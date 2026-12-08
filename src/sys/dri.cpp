@@ -10,6 +10,55 @@
 #include "game_id.h"
 #include "fileio.h"
 #include "sdl_compat.h"
+#include <array>
+#include <utility>
+
+namespace {
+constexpr size_t DRI_FILE_CACHE_SLOTS = 8;
+struct DriOpenSlot {
+	std::string name;
+	std::unique_ptr<FILEIO> fio;
+	uint64_t lru = 0;
+};
+std::array<DriOpenSlot, DRI_FILE_CACHE_SLOTS> g_dri_open_cache;
+uint64_t g_dri_open_lru = 0;
+
+FILEIO* dri_get_cached_file(const std::string& name) {
+	for (auto& slot : g_dri_open_cache) {
+		if (slot.fio && slot.name == name) {
+			slot.lru = ++g_dri_open_lru;
+			return slot.fio.get();
+		}
+	}
+	auto fio = FILEIO::open(name.c_str(), FILEIO_READ_BINARY);
+	if (!fio)
+		return nullptr;
+	size_t victim = 0;
+	uint64_t oldest = UINT64_MAX;
+	for (size_t i = 0; i < DRI_FILE_CACHE_SLOTS; ++i) {
+		if (!g_dri_open_cache[i].fio) {
+			victim = i;
+			break;
+		}
+		if (g_dri_open_cache[i].lru < oldest) {
+			oldest = g_dri_open_cache[i].lru;
+			victim = i;
+		}
+	}
+	g_dri_open_cache[victim].name = name;
+	g_dri_open_cache[victim].fio = std::move(fio);
+	g_dri_open_cache[victim].lru = ++g_dri_open_lru;
+	return g_dri_open_cache[victim].fio.get();
+}
+} // namespace
+
+void dri_clear_open_cache() {
+	for (auto& slot : g_dri_open_cache) {
+		slot.fio.reset();
+		slot.name.clear();
+		slot.lru = 0;
+	}
+}
 
 void Dri::open(const char* file_name)
 {
@@ -44,7 +93,7 @@ std::vector<uint8> Dri::load(int page)
 		return {};
 
 	fname[0] = 'A' + disk_index - 1;
-	auto fio = FILEIO::open(fname.c_str(), FILEIO_READ_BINARY);
+	FILEIO* fio = dri_get_cached_file(fname);
 	if (!fio)
 		return {};
 
@@ -169,6 +218,7 @@ std::vector<uint8> Dri::load_mda(const GameId& game_id, int page)
 			break;
 		case GameId::YAKATA3_CD:
 		case GameId::YAKATA3_FD:
+		case GameId::NISE_NAGURI:
 			name = "AMUS_AL3.MDA";
 			break;
 		case GameId::HASHIRIONNA2:

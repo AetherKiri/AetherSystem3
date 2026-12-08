@@ -42,7 +42,7 @@
 	{D03 \ 51: !tests_failed : tests_failed + 1! '[FAIL] L clears the W layer' R}
 	N 3, 4:
 	{D03 \ 42: !tests_failed : tests_failed + 1! '[FAIL] L restores the map area' R}
-	{D04 \ 10: !tests_failed : tests_failed + 1! '[FAIL] L clears the Z layer' R}
+	{D04 \ 0: !tests_failed : tests_failed + 1! '[FAIL] L clears the Z layer' R}
 
 	\0:
 	'[FAIL] label call stack lost by L' R

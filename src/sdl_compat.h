@@ -182,6 +182,15 @@ inline int GetNumTouchFingers(SDL_TouchID touch_id)
 #endif
 }
 
+inline SDL_FingerID GetFingerID(const SDL_TouchFingerEvent& event)
+{
+#if SYSTEM3_SDL_VERSION == 2
+	return event.fingerId;
+#else
+	return event.fingerID;
+#endif
+}
+
 inline SDL_TouchID GetTouchID(const SDL_TouchFingerEvent& event)
 {
 #if SYSTEM3_SDL_VERSION == 2

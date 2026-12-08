@@ -30,9 +30,22 @@ std::vector<uint8_t>* Scenario::load_page(int page)
 	return &pages_[page];
 }
 
+void Scenario::open(const char* file_name)
+{
+	if (data_ && page_ >= 0 && static_cast<size_t>(page_) < pages_.size() &&
+	    data_ == pages_[page_].data()) {
+		old_page_ = std::move(pages_[page_]);
+		data_ = old_page_.data();
+		data_size_ = old_page_.size();
+	}
+	pages_.clear();
+	adisk.open(file_name);
+}
+
 void Scenario::page_jump(int page, int addr)
 {
 	std::vector<uint8_t>* page_data = load_page(page);
+	old_page_.clear();
 	if (page_data) {
 		data_ = page_data->data();
 		data_size_ = page_data->size();
@@ -44,29 +57,72 @@ void Scenario::page_jump(int page, int addr)
 	cmd_addr_ = addr_ = addr;
 }
 
+int Scenario::safe_mblen(Encoding *enc, uint8_t first_byte) const
+{
+	int len = enc->mblen(first_byte);
+	if (len <= 1)
+		return 1;
+	if (!data_ || addr_ < 0 || static_cast<size_t>(addr_) >= data_size_)
+		return 1;
+	size_t rem = data_size_ - static_cast<size_t>(addr_);
+	if (enc->mblen(0xc2) == 2) {
+		// UTF-8 mode: only consume multi-byte sequences with valid lead and continuation bytes
+		// so untranslated Shift-JIS text in partially translated scripts never eats terminators/opcodes.
+		if (first_byte < 0xc2 || first_byte > 0xf4 || rem < static_cast<size_t>(len - 1))
+			return 1;
+		for (int j = 0; j < len - 1; ++j) {
+			if ((data_[addr_ + j] & 0xc0) != 0x80)
+				return 1;
+		}
+		return len;
+	}
+	// Shift-JIS mode: require a valid SJIS trail byte so stray UTF-8/CP1252 bytes never eat '\'' / '"' / ':'.
+	uint8_t trail = data_[addr_];
+	if (trail < 0x40 || trail == 0x7f || trail > 0xfc)
+		return 1;
+	return 2;
+}
+
 void Scenario::skip_syseng_string(Encoding *enc, uint8_t terminator)
 {
-	for (uint8_t c = getd(); c != terminator; c = getd()) {
+	for (;;) {
+		uint8_t c = getd();
+		if (c == terminator)
+			break;
 		if (c == '\\')
 			c = getd();
-		skip(enc->mblen(c) - 1);
+		int len = safe_mblen(enc, c);
+		for (int j = 1; j < len; ++j)
+			(void)getd();
 	}
 }
 
-void Scenario::get_syseng_string(char* buf, int size, Encoding *enc, uint8_t terminator)
+std::string Scenario::get_syseng_string(Encoding *enc, uint8_t terminator)
 {
-	int i = 0;
-	for (uint8_t c = getd(); c != terminator; c = getd()) {
+	std::string out;
+	for (;;) {
+		uint8_t c = getd();
+		if (c == terminator)
+			break;
 		if (c == '\\')
 			c = getd();
-		int len = enc->mblen(c);
-		if (i + len >= size)
-			sys_error("String buffer overrun at %d:%04x", page_, cmd_addr_);
-		buf[i++] = c;
+		int len = safe_mblen(enc, c);
+		out.push_back(static_cast<char>(c));
 		for (int j = 1; j < len; ++j)
-			buf[i++] = getd();
+			out.push_back(static_cast<char>(getd()));
 	}
-	buf[i] = '\0';
+	return out;
+}
+
+std::string Scenario::get_string_operand(Encoding *enc)
+{
+	uint8_t c = getd();
+	if (c == '\'' || c == '"')
+		return get_syseng_string(enc, c);
+	std::string value;
+	for (; c != ':'; c = getd())
+		value.push_back(static_cast<char>(c));
+	return value;
 }
 
 void Scenario::label_call(int label)

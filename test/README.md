@@ -10,7 +10,7 @@ require [sys3c](https://github.com/kichikuou/sys3c). After installing sys3c
 and changing the scenario sources, regenerate it with:
 
 ```sh
-for dir in system1 system2 system3 gakuen_king; do
+for dir in system1 system2 system3 gakuen_king nise_naguri; do
   (cd test/scenario/$dir && sys3c)
 done
 ```

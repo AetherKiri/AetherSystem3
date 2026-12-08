@@ -38,6 +38,10 @@ const char* NACT::get_scenario_filename(const GameId& game_id)
 	       "ADISK.DAT";
 }
 
+void system3_reset_input_state();
+void dri_clear_open_cache();
+void fileio_clear_dir_cache();
+
 // 初期化
 
 NACT::NACT(const Config& config, const GameId& game_id)
@@ -48,6 +52,9 @@ NACT::NACT(const Config& config, const GameId& game_id)
 	  seed(SDL_GetTicks()),
 	  cg_flags(CG_GET_PALETTE | CG_EXTRACT_PALETTE | CG_EXTRACT_CG)
 {
+	system3_reset_input_state();
+	dri_clear_open_cache();
+	fileio_clear_dir_cache();
 	platform_initialize();
 
 	// AG00.DAT読み込み
@@ -59,10 +66,12 @@ NACT::NACT(const Config& config, const GameId& game_id)
 		if (sscanf_s(line.c_str(), "%d,%d,%d,%d", &d0, &d1, &d2, &d3) != 4)
 			sys_error("AG00.DAT: parse error");
 		for (int i = 0; i < d1; i++) {
-			caption_verb[i] = fio->gets();
+			std::string s = fio->gets();
+			if (i < MAX_VERB) caption_verb[i] = std::move(s);
 		}
 		for (int i = 0; i < d2; i++) {
-			caption_obj[i] = fio->gets();
+			std::string s = fio->gets();
+			if (i < MAX_OBJ) caption_obj[i] = std::move(s);
 		}
 		fio.reset();
 	}
@@ -76,6 +85,12 @@ NACT::NACT(const Config& config, const GameId& game_id)
 
 	// 各種クラス生成
 	ags = std::make_unique<AGS>(config, game_id);
+	if (ags->pc98_font.is_chinese() && game_id.language != ENGLISH) {
+		if (strings.back == encoding->fromUtf8(u8"戻る"))
+			strings.back = "\x8c\x54\x8e\x77";
+		if (strings.next_page == encoding->fromUtf8(u8"次のページ"))
+			strings.next_page = "\x98\x61\x99\xb9\x99\xb1";
+	}
 	mako = std::make_unique<MAKO>(config, game_id);
 	msgskip = std::make_unique<MsgSkip>();
 
@@ -116,6 +131,7 @@ NACT::~NACT()
 	msgskip.reset();
 	mako.reset();
 	ags.reset();
+	dri_clear_open_cache();
 
 	platform_finalize();
 }
@@ -408,8 +424,8 @@ void NACT::cmd_set_verbobj()
 	verb_obj = true;
 
 	TRACE("[%x,%s,%s:", addr,
-		encoding->toUtf8(caption_verb[verb]).c_str(),
-		encoding->toUtf8(caption_obj[obj]).c_str());
+		(verb >= 0 && verb < MAX_VERB) ? encoding->toUtf8(caption_verb[verb]).c_str() : "?",
+		(obj >= 0 && obj < MAX_OBJ) ? encoding->toUtf8(caption_obj[obj]).c_str() : "?");
 }
 
 void NACT::cmd_set_verbobj2()
@@ -425,8 +441,8 @@ void NACT::cmd_set_verbobj2()
 	verb_obj = true;
 
 	TRACE(":%d,%x,%s,%s:", condition, addr,
-		encoding->toUtf8(caption_verb[verb]).c_str(),
-		encoding->toUtf8(caption_obj[obj]).c_str());
+		(verb >= 0 && verb < MAX_VERB) ? encoding->toUtf8(caption_verb[verb]).c_str() : "?",
+		(obj >= 0 && obj < MAX_OBJ) ? encoding->toUtf8(caption_obj[obj]).c_str() : "?");
 }
 
 void NACT::cmd_a()
@@ -512,21 +528,24 @@ void NACT::cmd_x()
 
 void NACT::message(uint8_t first_byte)
 {
-	char buf[200];
+	std::string buf;
 	if (first_byte == '\'' || first_byte == '"') {  // SysEng
-		sco.get_syseng_string(buf, sizeof(buf), encoding.get(), first_byte);
+		buf = sco.get_syseng_string(encoding.get(), first_byte);
 	} else {
-		int i = 0;
 		uint8_t c = first_byte;
 		while (is_message(c)) {
-			int len = encoding->mblen(c);
-			buf[i++] = c;
+			int len = sco.safe_mblen(encoding.get(), c);
+			buf.push_back(static_cast<char>(c));
 			for (int j = 1; j < len; ++j)
-				buf[i++] = sco.getd();
+				buf.push_back(static_cast<char>(sco.getd()));
+			if (sco.eof())
+				break;
 			c = sco.getd();
+			if (!is_message(c)) {
+				sco.ungetd();
+				break;
+			}
 		}
-		sco.ungetd();
-		buf[i] = '\0';
 	}
 
 	draw_text(buf, text_wait_enb);
@@ -565,35 +584,55 @@ bool NACT::load(int index)
 	auto fio = FILEIO::open_save(index, FILEIO_READ_BINARY);
 	if (!fio)
 		return false;
-	fio->seek(112, SEEK_SET);
+	std::vector<uint8_t> buf(9510);
+	if (!fio->read(buf.data(), buf.size())) {
+		WARNING("save slot %d is shorter than 9510 bytes", index);
+		return false;
+	}
+	auto read_u16 = [&](size_t off) -> uint16_t {
+		return static_cast<uint16_t>(buf[off] | (buf[off + 1] << 8));
+	};
+	int next_page = static_cast<int>(read_u16(112)) - 1;
+	int next_music = read_u16(120);
+	int next_addr = read_u16(124);
+	if (next_page < 0 || next_addr < 2) {
+		WARNING("save slot %d has invalid scenario address %d:%04x", index, next_page, next_addr);
+		return false;
+	}
+	if (fio->seek(1152, SEEK_SET) != 0)
+		return false;
 
-	int next_page = fio->getw() - 1;
-	fio->getw();
-	fio->getw();	// cg no?
-	fio->getw();
-	int next_music = fio->getw();
-	fio->getw();
-	int next_addr = fio->getw();
-	fio->getw();
 	for (int i = 0; i < 512; i++) {
-		var[i] = fio->getw();
+		var[i] = read_u16(128 + static_cast<size_t>(i) * 2);
 	}
 	load_display_state(fio.get());
+	auto read_str = [&](size_t off) -> std::string {
+		const char* p = reinterpret_cast<const char*>(buf.data() + off);
+		size_t len = 0;
+		while (len < 22 && p[len] != '\0')
+			len++;
+		return std::string(p, len);
+	};
+	size_t off = 1490;
 	for (int i = 0; i < 10; i++) {
-		tvar[i] = fio->read_string(22);
+		tvar[i] = read_str(off);
+		off += 22;
 	}
 	for (int i = 0; i < 30; i++) {
 		for (int j = 0; j < 10; j++) {
-			tvar_stack[i][j] = fio->read_string(22);
+			tvar_stack[i][j] = read_str(off);
+			off += 22;
 		}
 	}
 	for (int i = 0; i < 30; i++) {
 		for (int j = 0; j < 20; j++) {
-			var_stack[i][j] = fio->getw();
+			var_stack[i][j] = read_u16(off);
+			off += 2;
 		}
 	}
 	fio.reset();
 
+	sco.set_call_stack({});
 	sco.page_jump(next_page, next_addr);
 
 	mako->play_music(next_music);
@@ -606,7 +645,8 @@ bool NACT::save(int index, const char header[112])
 	if (!fio)
 		return false;
 
-	fio->write(header, 112);
+	if (!fio->write(header, 112))
+		return false;
 	fio->putw(sco.page() + 1);
 	fio->putw(0);
 	fio->putw(0);	// cg no?
@@ -620,11 +660,13 @@ bool NACT::save(int index, const char header[112])
 	}
 	save_display_state(fio.get());
 	for (int i = 0; i < 10; i++) {
-		fio->write_string(tvar[i], 22);
+		if (!fio->write_string(tvar[i], 22))
+			return false;
 	}
 	for (int i = 0; i < 30; i++) {
 		for (int j = 0; j < 10; j++) {
-			fio->write_string(tvar_stack[i][j], 22);
+			if (!fio->write_string(tvar_stack[i][j], 22))
+				return false;
 		}
 	}
 	for (int i = 0; i < 30; i++) {
@@ -633,8 +675,7 @@ bool NACT::save(int index, const char header[112])
 		}
 	}
 
-	assert(fio->tell() == 9510);
-	return true;
+	return fio->tell() == 9510;
 }
 
 int NACT::menu_select()
@@ -784,18 +825,22 @@ void NACT::fade_in(int duration_ms)
 }
 
 void NACT::sys_sleep(int ms) {
+	Uint32 t0 = SDL_GetTicks();
 	pump_events();
 	ags->update_screen();
 #ifdef ENABLE_DEBUGGER
 	if (g_debugger)
 		g_debugger->on_sleep();
 #endif
+	Uint32 elapsed = SDL_GetTicks() - t0;
+	int remaining = ms > 0 && elapsed < static_cast<Uint32>(ms) ? ms - static_cast<int>(elapsed) : 0;
 #if defined(SYSTEM3_EMBEDDED)
-	system3_host_delay(ms);
+	system3_host_delay(remaining);
 #elif defined(__EMSCRIPTEN__)
-	emscripten_sleep(ms);
+	emscripten_sleep(remaining);
 #else
-	SDL_Delay(ms);
+	if (remaining)
+		SDL_Delay(remaining);
 #endif
 }
 

@@ -15,6 +15,7 @@
 #include "common.h"
 #include "game_id.h"
 #include "cg.h"
+#include "pc98_font.h"
 #include "dri.h"
 #include "ttf_compat.h"
 
@@ -40,6 +41,8 @@ public:
 
 	// screen
 	void update_screen();
+	void reset_textures();
+	void set_backgrounded(bool paused) { backgrounded = paused; }
 	void invalidate_screen(int sx, int sy, int width, int height);
 	bool get_scanline_mode() const { return scanline_texture; }
 	void set_scanline_mode(bool enable);
@@ -67,14 +70,25 @@ public:
 
 	// palette
 	void set_palette(int index, uint8_t r, uint8_t g, uint8_t b);
+	void apply_palette(int first, int count);
 	std::vector<uint32_t> get_screen_palette() const;
 	bool is_faded() const { return fade_level != 0; }
 	void set_fade_color(bool white) { fade_color = white ? 255 : 0; }
 	void set_fade_level(int level) { fade_level = level; }
 
 	// draw
-	uint8 get_pixel(ScreenId dest, int x, int y) const { return vram[dest][y][x]; }
-	void set_pixel(ScreenId dest, int x, int y, uint8 color) { vram[dest][y][x] = color; }
+	uint8 get_pixel(ScreenId dest, int x, int y) const {
+		if (dest < 0 || dest >= NR_SCREENS || x < 0 || x >= 640 || y < 0 || y >= 480)
+			return 0;
+		return vram[dest][y][x];
+	}
+	void set_pixel(ScreenId dest, int x, int y, uint8 color) {
+		if (dest < 0 || dest >= NR_SCREENS || x < 0 || x >= 640 || y < 0 || y >= 480)
+			return;
+		vram[dest][y][x] = color;
+		if (dest == SCREEN_FRONT)
+			invalidate_screen(x, y, 1, 1);
+	}
 	void copy(int sx, int sy, int ex, int ey, int dx, int dy) {
 		copy_screen(src_screen, dest_screen, sx, sy, ex, ey, dx, dy);
 	}
@@ -93,6 +107,7 @@ public:
 	ScreenId dest_screen = SCREEN_FRONT;
 
 	// text
+	system3::Pc98Font pc98_font;
 	int draw_text(ScreenId dest, int x, int y, std::u16string_view codes, int font_size, uint8 color);
 	void draw_gaiji(ScreenId dest, int dest_x, int dest_y, const uint8_t bitmap[32], int size, uint8 color);
 
@@ -108,6 +123,9 @@ private:
 	void cleanup();
 	bool ttf_initialized = false;
 	// screen
+	bool backgrounded = false;
+	int texture_width = 0;
+	int texture_height = 0;
 	SDL_Texture* sdlTexture = nullptr;
 	SDL_Texture* scanline_texture = nullptr;
 	SDL_Surface* hBmpScreen[NR_SCREENS] = {}; // 8bpp
@@ -139,6 +157,9 @@ private:
 
 	// font
 	sdl::IOStream* rw_font = nullptr;
+	uint8 antialias_cache[256 * 7] = {};
+	SDL_Color text_palette[256] = {};
+	int last_text_color = -1;
 	TTF_Font* hFont16 = nullptr;
 	TTF_Font* hFont24 = nullptr;
 	TTF_Font* hFont32 = nullptr;

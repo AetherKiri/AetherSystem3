@@ -121,7 +121,7 @@ void AGS::blit_cg(ScreenId dest, CG& cg, const SDL_Rect* src, int dx, int dy)
 
 void AGS::blit_cg(CG& dest, CG& cg, const SDL_Rect* src, int dx, int dy)
 {
-	if (!cg.surface())
+	if (!dest || !cg)
 		return;
 	SDL_Rect dstrect = { dx, dy, src ? src->w : cg.width(), src ? src->h : cg.height() };
 	SDL_BlitSurface(cg.surface(), src, dest.surface(), &dstrect);
@@ -129,7 +129,9 @@ void AGS::blit_cg(CG& dest, CG& cg, const SDL_Rect* src, int dx, int dy)
 
 CG AGS::create_offscreen(int width, int height)
 {
+	if (width <= 0 || height <= 0) return {};
 	CG cg(0, 0, width, height);
+	if (!cg) return {};
 	SDL_SetSurfacePalette(cg.surface(), screen_palette);
 	return cg;
 }
@@ -190,6 +192,8 @@ void AGS::gcopy(int gsc, int gde, int glx, int gly, int gsw)
 
 void AGS::paint(int x, int y, uint8 color)
 {
+	if (x < 0 || x >= 640 || y < 0 || y >= screen_height)
+		return;
 	uint8_t old_color = vram[SCREEN_FRONT][y][x];
 	if (old_color == color)
 		return;
@@ -235,11 +239,14 @@ void AGS::draw_mesh(int sx, int sy, int width, int height)
 {
 	// super d.p.s
 	for(int y = sy, h = 0; h < height && y < 480; y += 2, h += 2) {
+		if (y < 0) continue;
 		for(int x = sx, w = 0; w < width && x < 640; x += 2, w += 2) {
-			vram[SCREEN_FRONT][y][x] = 255;
+			if (x >= 0) vram[SCREEN_FRONT][y][x] = 255;
 		}
-		for(int x = sx + 1, w = 1; w < width && x < 640; x += 2, w += 2) {
-			vram[SCREEN_FRONT][y + 1][x] = 255;
+		if (y + 1 < 480) {
+			for(int x = sx + 1, w = 1; w < width && x < 640; x += 2, w += 2) {
+				if (x >= 0) vram[SCREEN_FRONT][y + 1][x] = 255;
+			}
 		}
 	}
 	invalidate_screen(sx, sy, width, height);
@@ -290,7 +297,9 @@ void AGS::draw_window(int sx, int sy, int ex, int ey, bool frame, uint8 frame_co
 
 CG AGS::save_rect(int x, int y, int width, int height)
 {
+	if (width <= 0 || height <= 0) return {};
 	CG cg(x, y, width, height);
+	if (!cg) return {};
 	SDL_SetPaletteColors(cg.palette(), screen_palette->colors, 0, 256);
 
 	SDL_Rect rect = {x, y, width, height};
@@ -300,6 +309,7 @@ CG AGS::save_rect(int x, int y, int width, int height)
 
 void AGS::restore_rect(const CG& cg)
 {
+	if (!cg) return;
 	SDL_SetSurfacePalette(hBmpScreen[SCREEN_FRONT], cg.palette());
 	SDL_Rect rect = {cg.x, cg.y, cg.width(), cg.height()};
 	SDL_BlitSurface(cg.surface(), NULL, hBmpScreen[SCREEN_FRONT], &rect);

@@ -282,6 +282,8 @@ protected:
 	sdl::Gamepad *sdl_gamecontroller = NULL;
 
 	uint8 get_key(bool notify_texthook = true);
+	uint32_t pointer_buttons() const;
+	bool last_key_from_pointer() const;
 	void wait_key_release(uint8_t mask = 0xff);
 	void get_cursor(int* x, int* y);
 	void set_cursor(int x, int y);
@@ -355,6 +357,7 @@ private:
 	bool k3_hack(const K3HackInfo* info_table);
 };
 
+NACT_Sys3* create_patton(const Config& config, const GameId& game_id);
 NACT_Sys3* create_gakuen_king(const Config& config, const GameId& game_id);
 
 extern std::unique_ptr<NACT> g_nact;

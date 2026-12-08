@@ -247,7 +247,7 @@ void NACT_Sys2::cmd_branch()
 			} else if (cmd == '\'' || cmd == '"') {  // SysEng
 				sco.skip_syseng_string(encoding.get(), cmd);
 			} else if (is_message(cmd)) {
-				sco.skip(encoding->mblen(cmd) - 1);
+				sco.skip(sco.safe_mblen(encoding.get(), cmd) - 1);
 			} else {
 				sco.unknown_command(cmd);
 			}
@@ -263,12 +263,18 @@ void NACT_Sys2::cmd_open_verb()
 	TRACE("open verb-obj menu");
 	verb_obj = false;
 
+	if (menu_items.empty()) {
+		sco.jump_to(sco.default_addr());
+		return;
+	}
+
 	// 表示する動詞のチェック
 	bool chk[MAX_VERB] = {};
 	int page = 0;
 
 	for (const MenuItem& item : menu_items) {
-		chk[item.verb] = true;
+		if (item.verb < MAX_VERB)
+			chk[item.verb] = true;
 	}
 
 	// メニュー項目の準備
@@ -276,11 +282,16 @@ void NACT_Sys2::cmd_open_verb()
 
 	clear_menu_lines();
 
-	for(int i = 0; i < MAX_VERB; i++) {
+	for(int i = 0; i < MAX_VERB && index < 32; i++) {
 		if(chk[i]) {
 			add_menu_line(caption_verb[i]);
 			id[index++] = i;
 		}
+	}
+	if (index == 0) {
+		sco.jump_to(sco.default_addr());
+		menu_items.clear();
+		return;
 	}
 
 	int selection = menu_select();
@@ -324,7 +335,7 @@ void NACT_Sys2::cmd_open_obj(int verb)
 
 	clear_menu_lines();
 
-	for(int i = 0; i < MAX_OBJ; i++) {
+	for(int i = 0; i < MAX_OBJ && index < 31; i++) {
 		if(chk[i]) {
 			add_menu_line(caption_obj[i]);
 			id[index++] = i;
@@ -474,6 +485,8 @@ void NACT_Sys2::cmd_h()
 		tmp[i] = ' ';
 	}
 
+	if (length < 0 || length >= 9)
+		return;
 	// 指定した桁数だけ出力
 	char string[9];
 	int p = 0;
@@ -530,19 +543,7 @@ void NACT_Sys2::cmd_l()
 
 void NACT_Sys2::cmd_m()
 {
-	char string[33];
-
-	int d = sco.getd();
-	if (d == '\'' || d == '"') {  // SysEng
-		sco.get_syseng_string(string, sizeof(string), encoding.get(), d);
-	} else {
-		int p = 0;
-		while(d != ':') {
-			string[p++] = d;
-			d = sco.getd();
-		}
-		string[p] = '\0';
-	}
+	std::string string = sco.get_string_operand(encoding.get());
 
 	TRACE("M %s:", encoding->toUtf8(string).c_str());
 
@@ -871,7 +872,7 @@ uint16 NACT_Sys2::cali()
 			if(cali[p - 1]) {
 				cali[p - 2] = cali[p - 2] / cali[p - 1];
 			} else {
-				cali[p - 2] = 0;
+				cali[p - 2] = 65535;
 			}
 			p--;
 		} else if(dat == 0x79) {
@@ -1094,7 +1095,7 @@ public:
 				} else if (cmd == '\'' || cmd == '"') {  // SysEng
 					sco.skip_syseng_string(encoding.get(), cmd);
 				} else if (is_message(cmd)) {
-					sco.skip(encoding->mblen(cmd) - 1);
+					sco.skip(sco.safe_mblen(encoding.get(), cmd) - 1);
 				} else {
 					sco.unknown_command(cmd);
 				}

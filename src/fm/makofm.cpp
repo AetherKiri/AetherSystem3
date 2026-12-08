@@ -48,6 +48,7 @@ MakoFM::MakoFM(std::vector<uint8_t> data) :
 	tone_offset(GetWord(0)),
 	ver(GetWord(2)) {
 	memset(work, 0, sizeof(work));
+	bool valid_header = this->data.size() >= static_cast<size_t>(4 + MAKO_MAXCH * 4) && !(tone_offset == 0 && ver == 0);
 	for (int ch = 0; ch < MAKO_MAXCH; ch++) {
 		work[ch].Q = 7;
 		work[ch].default_length = 64;
@@ -55,6 +56,10 @@ MakoFM::MakoFM(std::vector<uint8_t> data) :
 		work[ch].octave_temp = 4;
 		work[ch].vol = 120;
 		work[ch].panpot = 0x40;
+		if (!valid_header) {
+			work[ch].part_enable = PART_DISABLED;
+			part_looped |= 1 << ch;
+		}
 	}
 }
 
@@ -93,14 +98,21 @@ void MakoFM::InitOPNA() {
 }
 
 void MakoFM::InitChannel(int ch) {
+	if (work[ch].part_enable == PART_DISABLED ||
+	    data.size() < static_cast<size_t>(4 + MAKO_MAXCH * 4) ||
+	    (tone_offset == 0 && ver == 0)) {
+		work[ch].part_enable = PART_DISABLED;
+		part_looped |= 1 << ch;
+		return;
+	}
 	work[ch].part_offset = GetWord(4 + ch * 4);
-	if (!work[ch].part_offset) {
+	if (!work[ch].part_offset || static_cast<size_t>(work[ch].part_offset) + 2 > data.size()) {
 		work[ch].part_enable = PART_DISABLED;
 		part_looped |= 1 << ch;
 		return;
 	}
 	uint16_t block0_offset = GetWord(work[ch].part_offset);
-	if (block0_offset >= 0xff00) {
+	if (block0_offset >= 0xff00 || block0_offset >= data.size()) {
 		work[ch].part_enable = PART_DISABLED;
 		part_looped |= 1 << ch;
 		return;
@@ -110,6 +122,12 @@ void MakoFM::InitChannel(int ch) {
 }
 
 void MakoFM::ExecSequence(int ch, bool execcmd) {
+	if (work[ch].part_enable == PART_DISABLED || work[ch].seq_ptr >= data.size()) {
+		work[ch].part_enable = PART_DISABLED;
+		part_looped |= 1 << ch;
+		return;
+	}
+	int steps = 0;
 	if (execcmd)
 		goto execcmd;
 
@@ -123,9 +141,29 @@ void MakoFM::ExecSequence(int ch, bool execcmd) {
 		goto note1;
 
  execcmd:
+	if (work[ch].part_enable == PART_DISABLED || work[ch].seq_ptr >= data.size() || ++steps > 1024) {
+		work[ch].part_enable = PART_DISABLED;
+		part_looped |= 1 << ch;
+		return;
+	}
 	cmdFF = 0;
-	work[ch].seq_ptr = ExecCmd(ch, &data[work[ch].seq_ptr]) - data.data();
+	{
+		const uint8_t* next_code = ExecCmd(ch, &data[work[ch].seq_ptr]);
+		if (work[ch].part_enable == PART_DISABLED)
+			return;
+		if (next_code < data.data() || next_code > data.data() + data.size()) {
+			work[ch].part_enable = PART_DISABLED;
+			part_looped |= 1 << ch;
+			return;
+		}
+		work[ch].seq_ptr = static_cast<uint16_t>(next_code - data.data());
+	}
 	if (cmdFF) {
+		if (static_cast<size_t>(work[ch].jump_ptr) + 2 > data.size()) {
+			work[ch].part_enable = PART_DISABLED;
+			part_looped |= 1 << ch;
+			return;
+		}
 		uint16_t block_addr = GetWord(work[ch].jump_ptr);
 		work[ch].jump_ptr += 2;
 		if (block_addr >> 8 == 0xff) {
@@ -137,9 +175,20 @@ void MakoFM::ExecSequence(int ch, bool execcmd) {
 				cmdFF = 0;
 				return;
 			}
-			work[ch].jump_ptr = work[ch].part_offset + (block_addr & 0xff) * 2;
+			size_t next_jump = static_cast<size_t>(work[ch].part_offset) + (block_addr & 0xff) * 2;
+			if (next_jump + 2 > data.size()) {
+				work[ch].part_enable = PART_DISABLED;
+				part_looped |= 1 << ch;
+				return;
+			}
+			work[ch].jump_ptr = static_cast<uint16_t>(next_jump);
 			block_addr = GetWord(work[ch].jump_ptr);
 			work[ch].jump_ptr += 2;
+		}
+		if (block_addr >= data.size()) {
+			work[ch].part_enable = PART_DISABLED;
+			part_looped |= 1 << ch;
+			return;
 		}
 		work[ch].seq_ptr = block_addr;
 		cmdFF = 0;
@@ -209,8 +258,20 @@ void MakoFM::ExecSequence(int ch, bool execcmd) {
 }
 
 const uint8_t* MakoFM::ExecCmd(int ch, const uint8_t* code) {
+	const uint8_t* const end = data.data() + data.size();
+	auto need = [&](size_t n) -> bool {
+		if (code < data.data() || code > end || static_cast<size_t>(end - code) < n) {
+			work[ch].part_enable = PART_DISABLED;
+			part_looped |= 1 << ch;
+			return false;
+		}
+		return true;
+	};
+
 	bool cont = true;
 	while (cont) {
+		if (!need(1))
+			break;
 		if (*code < 0xe0)
 			return ExecNote(ch, code);
 		cont = false;
@@ -226,6 +287,7 @@ const uint8_t* MakoFM::ExecCmd(int ch, const uint8_t* code) {
 			break;
 
 		case 0xeb:	// Pan
+			if (!need(1)) break;
 			work[ch].panpot = *code++;
 			ExecPan(ch);
 			cont = true;
@@ -242,22 +304,26 @@ const uint8_t* MakoFM::ExecCmd(int ch, const uint8_t* code) {
 			break;
 
 		case 0xf0:  // Octave
+			if (!need(1)) break;
 			work[ch].octave = *code++;
 			cont = true;
 			break;
 
 		case 0xf1:  // Temporary octave
+			if (!need(1)) break;
 			work[ch].octave_temp = *code++;
 			cont = true;
 			break;
 
 		case 0xf2:  // Q (1-8)
+			if (!need(1)) break;
 			work[ch].flags &= ~ALT_Q_FORMAT;
-			work[ch].Q = *code++ + 1;
+			work[ch].Q = (*code++ & 7) + 1;
 			cont = true;
 			break;
 
 		case 0xea:  // Q (alt)
+			if (!need(1)) break;
 			work[ch].flags |= ALT_Q_FORMAT;
 			work[ch].Q = *code++;
 			cont = true;
@@ -269,6 +335,7 @@ const uint8_t* MakoFM::ExecCmd(int ch, const uint8_t* code) {
 			break;
 
 		case 0xe7:  // Frq LFO
+			if (!need(8)) break;
 			work[ch].flfo_params.delay   = code[0] | code[1] << 8;
 			work[ch].flfo_params.counter = code[2] | code[3] << 8;
 			work[ch].flfo_params.value   = code[4] | code[5] << 8;
@@ -281,6 +348,7 @@ const uint8_t* MakoFM::ExecCmd(int ch, const uint8_t* code) {
 			break;
 
 		case 0xe6:  // Vol LFO (PSG)
+			if (!need(8)) break;
 			work[ch].vlfo_params.delay   = code[0] | code[1] << 8;
 			work[ch].vlfo_params.counter = code[2] | code[3] << 8;
 			work[ch].vlfo_params.value   = code[4] | code[5] << 8;
@@ -296,22 +364,27 @@ const uint8_t* MakoFM::ExecCmd(int ch, const uint8_t* code) {
 
 		case 0xf3:  // Default length
 			{
-				uint8_t a = *code++;
-				if (a < 0x80)
-					work[ch].default_length = a;
-				else
-					work[ch].default_length = (a - 0x80) << 8 | *code++;
+				if (!need(1)) break;
+				uint8_t len_b = *code++;
+				if (len_b < 0x80)
+					work[ch].default_length = len_b;
+				else {
+					if (!need(1)) break;
+					work[ch].default_length = (len_b - 0x80) << 8 | *code++;
+				}
 			}
 			cont = true;
 			break;
 
 		case 0xe5:  // LFO flags
+			if (!need(1)) break;
 			work[ch].flags &= ~0x70;
 			work[ch].flags |= (*code++ & 7) << 4;
 			cont = true;
 			break;
 
 		case 0xe8:  // Vol LFO (FM)
+			if (!need(10)) break;
 			work[ch].vlfo_params.delay   = code[0] | code[1] << 8;
 			work[ch].vlfo_params.counter = code[2] | code[3] << 8;
 			work[ch].vlfo_params.value   = code[4] | code[5] << 8;
@@ -323,13 +396,26 @@ const uint8_t* MakoFM::ExecCmd(int ch, const uint8_t* code) {
 			break;
 
 		case 0xf4:  // Tempo
-			tempo = *code++;
+			if (!need(1)) break;
+			{
+				uint8_t t = *code++;
+				tempo = t ? t : 120;
+			}
 			cont = true;
 			break;
 
 		case 0xf5:  // FM tone set
+			if (!need(1)) break;
 			work[ch].tone_num = *code++;
-			SetFMTone(ch, &data[tone_offset + TONE_DATA_SIZE * work[ch].tone_num]);
+			{
+				size_t tone_pos = static_cast<size_t>(tone_offset) + static_cast<size_t>(TONE_DATA_SIZE) * work[ch].tone_num;
+				if (tone_pos + TONE_DATA_SIZE > data.size()) {
+					work[ch].part_enable = PART_DISABLED;
+					part_looped |= 1 << ch;
+					break;
+				}
+				SetFMTone(ch, &data[tone_pos]);
+			}
 			ExecHWLFO(ch);
 			cont = true;
 			break;
@@ -347,20 +433,24 @@ const uint8_t* MakoFM::ExecCmd(int ch, const uint8_t* code) {
 			break;
 
 		case 0xf9:  // Absolute vol
+			if (!need(1)) break;
 			work[ch].vol = work[ch].tl4_vol = std::min(*code++, static_cast<uint8_t>(127));
 			SetVol(ch);
 			cont = true;
 			break;
 
 		case 0xe1:  // Relative vol
-			work[ch].vol = work[ch].tl4_vol =
-				std::min(static_cast<uint8_t>(work[ch].vol + *code++),
-						 static_cast<uint8_t>(127));
+			if (!need(1)) break;
+			{
+				int v = work[ch].vol + static_cast<int8_t>(*code++);
+				work[ch].vol = work[ch].tl4_vol = static_cast<uint8_t>(std::clamp(v, 0, 127));
+			}
 			SetVol(ch);
 			cont = true;
 			break;
 
 		case 0xe4:  // HW_LFO
+			if (!need(3)) break;
 			hwlfo = *code++ | 8;
 			work[ch].pms_param = *code++;
 			work[ch].ams_param = *code++;
@@ -370,27 +460,32 @@ const uint8_t* MakoFM::ExecCmd(int ch, const uint8_t* code) {
 			break;
 
 		case 0xfc:  // Detune
+			if (!need(1)) break;
 			work[ch].detune = *(const int8_t*)code++;
 			cont = true;
 			break;
 
 		case 0xfe:
+			if (!need(3)) break;
 			code += 3;
 			cont = true;
 			break;
 
 		case 0xf6:
+			if (!need(2)) break;
 			code += 2;
 			cont = true;
 			break;
 
 		case 0xfa:
 		case 0xfd:
+			if (!need(1)) break;
 			code++;
 			cont = true;
 			break;
 
 		case 0xe0:
+			if (!need(1)) break;
 			current_mark = *code++;
 			cont = true;
 			break;
@@ -406,11 +501,27 @@ const uint8_t* MakoFM::ExecCmd(int ch, const uint8_t* code) {
 }
 
 const uint8_t* MakoFM::ExecNote(int ch, const uint8_t* code) {
+	const uint8_t* const end = data.data() + data.size();
+	if (code < data.data() || code >= end) {
+		work[ch].part_enable = PART_DISABLED;
+		part_looped |= 1 << ch;
+		return code;
+	}
 	uint8_t note = *code++;
 	if (note < 13) {
+		if (code >= end) {
+			work[ch].part_enable = PART_DISABLED;
+			part_looped |= 1 << ch;
+			return code;
+		}
 		work[ch].note = note;
 		work[ch].length = *code++;
 	} else if (note < 26) {
+		if (static_cast<size_t>(end - code) < 2) {
+			work[ch].part_enable = PART_DISABLED;
+			part_looped |= 1 << ch;
+			return code;
+		}
 		work[ch].note = note - 13;
 		work[ch].length = code[0] | code[1] << 8;
 		code += 2;
@@ -431,9 +542,9 @@ const uint8_t* MakoFM::ExecNote(int ch, const uint8_t* code) {
 	uint16_t freq = 0;
 	if (work[ch].note) {
 		if (IsFMchannel(ch))
-			freq = FMFreqTable[work[ch].note - 1] | work[ch].octave_temp << 11;
+			freq = FMFreqTable[work[ch].note - 1] | ((work[ch].octave_temp & 7) << 11);
 		else
-			freq = PSGFreqTable[work[ch].note - 1] >> work[ch].octave_temp;
+			freq = PSGFreqTable[work[ch].note - 1] >> (work[ch].octave_temp & 7);
 	}
 
 	work[ch].blk_fnum = freq;
@@ -659,15 +770,15 @@ void MakoFM::ExecVLFO(int ch) {
 		return;
 	}
 	work[ch].fm_delay = work[ch].vlfo_params.counter;
-	work[ch].sw_lfo_val = work[ch].vlfo_params.value;  // bug (should be +=)?
+	work[ch].sw_lfo_val += work[ch].vlfo_params.value;
 	if (work[ch].vlfo_params.value & 0x8000) {
-		if (work[ch].vlfo_params.max >= work[ch].sw_lfo_val) {
+		if (static_cast<int16_t>(work[ch].vlfo_params.max) >= static_cast<int16_t>(work[ch].sw_lfo_val)) {
 			work[ch].sw_lfo_val = work[ch].vlfo_params.max;
 			SetVLFO(ch, true);  // negate add_value, max
-			work[ch].flags |= VOLLFO_DIRECTION;
+			work[ch].flags &= ~VOLLFO_DIRECTION;
 		}
 	} else {
-		if (work[ch].vlfo_params.max >= work[ch].sw_lfo_val) {
+		if (static_cast<int16_t>(work[ch].sw_lfo_val) >= static_cast<int16_t>(work[ch].vlfo_params.max)) {
 			work[ch].sw_lfo_val = work[ch].vlfo_params.max;
 			SetVLFO(ch, true);  // negate add_value, max
 			work[ch].flags |= VOLLFO_DIRECTION;
@@ -712,7 +823,7 @@ void MakoFM::ExecVLFOp(int ch) {
 		}
 		work[ch].sw_lfo_val -= work[ch].vlfo_val;
 
-		if (work[ch].vlfo_counter--) {
+		if (work[ch].vlfo_counter-- == 0) {
 			work[ch].vlfo_val = work[ch].vlfo_params.value;	// value2
 			work[ch].vlfo_mode = 4;	// to mode2
 		}
@@ -780,5 +891,5 @@ void MakoFM::SetVLFO(int ch, bool neg) {
 void MakoFM::ExecHWLFO(int ch) {
 	if ((work[ch].flags & USE_HW_LFO) == 0)
 		return;
-	assert(!"not implemented");
+	WriteFM(0, 0x22, hwlfo);
 }

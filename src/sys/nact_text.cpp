@@ -376,12 +376,15 @@ std::u16string NACT::decode_text(std::string_view string)
 {
 	std::u16string codes;
 	while (!string.empty()) {
+		std::string_view before = string;
 		int code = encoding->next_codepoint(string);
 		if (draw_hankaku) {
 			code = convert_to_hankaku(code);
 		} else {
 			code = convert_to_zenkaku(code);
 		}
+		if (ags->pc98_font.loaded())
+			ags->pc98_font.remember(code, before.substr(0, before.size() - string.size()), draw_hankaku);
 		codes.push_back(code);
 	}
 	return codes;

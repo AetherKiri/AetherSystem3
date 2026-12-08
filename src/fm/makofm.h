@@ -1,3 +1,4 @@
+#include <stddef.h>
 #ifndef MAKOFM_H_
 #define MAKOFM_H_
 
@@ -28,7 +29,9 @@ protected:
 	virtual void SetReg(RegType type, uint8_t addr, uint8_t val) = 0;
 
 private:
-	uint16_t GetWord(int offset) const {
+	uint16_t GetWord(size_t offset) const {
+		if (offset >= data.size() || data.size() - offset < 2)
+			return 0;
 		return data[offset] | data[offset + 1] << 8;
 	}
 

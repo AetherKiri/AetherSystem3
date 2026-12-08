@@ -18,11 +18,16 @@ bool antialias = true;
 
 int AGS::draw_text(ScreenId dest, int x, int y, std::u16string_view codes, int font_size, uint8 color)
 {
-	uint8 antialias_cache[256*7];
-	if (antialias)
+	if (dest < 0 || dest >= NR_SCREENS || font_size <= 0)
+		return x;
+	if (antialias && (last_text_color != color ||
+			memcmp(text_palette, screen_palette->colors, sizeof(text_palette)) != 0)) {
 		memset(antialias_cache, 0, 256);
+		memcpy(text_palette, screen_palette->colors, sizeof(text_palette));
+		last_text_color = color;
+	}
 
-	TTF_Font* font = NULL;
+	TTF_Font* font = hFont16;
 	switch (font_size) {
 	case 16: font = hFont16; break;
 	case 24: font = hFont24; break;
@@ -38,7 +43,17 @@ int AGS::draw_text(ScreenId dest, int x, int y, std::u16string_view codes, int f
 	int dest_x = x;
 	for (char16_t code : codes) {
 		// 文字出力
-		if (GAIJI_FIRST <= code && code <= GAIJI_LAST) {
+		bool is_gaiji = GAIJI_FIRST <= code && code <= GAIJI_LAST;
+		bool has_gaiji = is_gaiji && std::any_of(gaiji[code - GAIJI_FIRST], gaiji[code - GAIJI_FIRST] + 32,
+				[](uint8 byte) { return byte != 0; });
+		if (pc98_font.loaded() && !has_gaiji) {
+			int advance = pc98_font.draw(vram[dest], dest_x, y, code, font_size, color);
+			if (advance) {
+				dest_x += advance;
+				continue;
+			}
+		}
+		if (is_gaiji) {
 			// Use unadjusted y here.
 			draw_gaiji(dest, dest_x, y, gaiji[code - GAIJI_FIRST], font_size, color);
 			dest_x += font_size;
@@ -48,7 +63,7 @@ int AGS::draw_text(ScreenId dest, int x, int y, std::u16string_view codes, int f
 			else
 				draw_char(dest, dest_x, dest_y, code, font, color);
 
-			int miny, maxy, advance;
+			int miny = 0, maxy = 0, advance = 0;
 			ttf::GetGlyphMetrics(font, code, NULL, NULL, &miny, &maxy, &advance);
 			// Some fonts report incorrect Ascent/Descent value so we need to fix them.
 			if (miny < descent) descent = miny;
@@ -59,7 +74,7 @@ int AGS::draw_text(ScreenId dest, int x, int y, std::u16string_view codes, int f
 
 	// 画面更新
 	if (dest == SCREEN_FRONT)
-		invalidate_screen(x, dest_y, dest_x - x, ascent - descent);
+		invalidate_screen(x, std::min(y, dest_y), dest_x - x, std::max(y + font_size, dest_y + ascent - descent) - std::min(y, dest_y));
 	return dest_x;
 }
 
@@ -68,11 +83,12 @@ void AGS::draw_char(ScreenId dest, int dest_x, int dest_y, uint16 code, TTF_Font
 	// パターン取得
 	SDL_Color white = {0xff, 0xff, 0xff};
 	SDL_Surface* fs = TTF_RenderGlyph_Solid(font, code, white);
+	if (!fs) return;
 
 	// パターン出力
 	for (int y = std::max(0, -dest_y); y < fs->h && dest_y + y < 480; y++) {
 		uint8_t* pattern = (uint8_t*)fs->pixels + fs->pitch * y;
-		for(int x = 0; x < fs->w && dest_x + x < 640; x++) {
+		for(int x = std::max(0, -dest_x); x < fs->w && dest_x + x < 640; x++) {
 			if(pattern[x] != 0) {
 				vram[dest][dest_y + y][dest_x + x] = color;
 			}
@@ -103,12 +119,14 @@ void AGS::draw_char_antialias(ScreenId dest, int dest_x, int dest_y, uint16 code
 	SDL_Color black = {0, 0, 0};
 	SDL_Color white = {0xff, 0xff, 0xff};
 	SDL_Surface* fs = TTF_RenderGlyph_Shaded(font, code, white, black);
+	if (!fs) return;
 
 	// パターン出力
 	for (int y = std::max(0, -dest_y); y < fs->h && dest_y + y < 480; y++) {
 		uint8_t* pattern = (uint8_t*)fs->pixels + fs->pitch * y;
-		uint8_t* dp = &vram[dest][dest_y + y][dest_x];
-		for(int x = 0; x < fs->w && dest_x + x < 640; x++, dp++) {
+		uint8_t* row = vram[dest][dest_y + y];
+		for(int x = std::max(0, -dest_x); x < fs->w && dest_x + x < 640; x++) {
+			uint8_t* dp = &row[dest_x + x];
 			uint8 bg = *dp;
 			int alpha = pattern[x] >> 5;
 			if (alpha == 0) {
@@ -133,6 +151,7 @@ void AGS::draw_char_antialias(ScreenId dest, int dest_x, int dest_y, uint16 code
 
 void AGS::draw_gaiji(ScreenId dest, int dest_x, int dest_y, const uint8_t bitmap[32], int size, uint8 color)
 {
+	if (size <= 0 || dest < 0 || dest >= NR_SCREENS) return;
 	bool pattern[16][16];
 
 	// パターン取得
@@ -159,8 +178,8 @@ void AGS::draw_gaiji(ScreenId dest, int dest_x, int dest_y, const uint8_t bitmap
 	}
 
 	// パターン出力
-	for(int y = 0; y < size && dest_y + y < 480; y++) {
-		for(int x = 0; x < size && dest_x + x < 640; x++) {
+	for(int y = std::max(0, -dest_y); y < size && dest_y + y < 480; y++) {
+		for(int x = std::max(0, -dest_x); x < size && dest_x + x < 640; x++) {
 			if(pattern[(y * 16) / size][(x * 16) / size]) {
 				vram[dest][dest_y + y][dest_x + x] = color;
 			}

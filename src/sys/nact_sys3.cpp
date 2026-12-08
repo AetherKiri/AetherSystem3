@@ -93,12 +93,18 @@ void NACT_Sys3::cmd_open_verb()
 	TRACE("open verb-obj menu");
 	verb_obj = false;
 
+	if (menu_items.empty()) {
+		sco.jump_to(sco.default_addr());
+		return;
+	}
+
 	// 表示する動詞のチェック
 	bool chk[MAX_VERB] = {};
 	int page = 0;
 
 	for (const MenuItem& item : menu_items) {
-		chk[item.verb] = true;
+		if (item.verb < MAX_VERB)
+			chk[item.verb] = true;
 	}
 
 	// メニュー項目の準備
@@ -106,11 +112,16 @@ void NACT_Sys3::cmd_open_verb()
 
 	clear_menu_lines();
 
-	for(int i = 0; i < MAX_VERB; i++) {
+	for(int i = 0; i < MAX_VERB && index < 32; i++) {
 		if(chk[i]) {
 			add_menu_line(caption_verb[i]);
 			id[index++] = i;
 		}
+	}
+	if (index == 0) {
+		sco.jump_to(sco.default_addr());
+		menu_items.clear();
+		return;
 	}
 
 	int selection = menu_select();
@@ -154,7 +165,7 @@ void NACT_Sys3::cmd_open_obj(int verb)
 
 	clear_menu_lines();
 
-	for(int i = 0; i < MAX_OBJ; i++) {
+	for(int i = 0; i < MAX_OBJ && index < 31; i++) {
 		if(chk[i]) {
 			add_menu_line(caption_obj[i]);
 			id[index++] = i;
@@ -236,7 +247,8 @@ void NACT_Sys3::cmd_e()
 		sx = sx * 8;
 		ex = ex * 8 - 1;
 	}
-	box[index - 1] = {color, sx, sy, ex, ey};
+	if (index >= 1 && index <= 20)
+		box[index - 1] = {color, sx, sy, ex, ey};
 }
 
 void NACT_Sys3::cmd_g()
@@ -443,34 +455,26 @@ void NACT_Sys3::cmd_l()
 
 void NACT_Sys3::cmd_m()
 {
-	char string[22];
-
-	int d = sco.getd();
-	if (d == '\'' || d == '"') {  // SysEng
-		sco.get_syseng_string(string, sizeof(string), encoding.get(), d);
-	} else {
-		int p = 0;
-		while(d != ':') {
-			string[p++] = d;
-			d = sco.getd();
-		}
-		string[p] = '\0';
-	}
+	std::string string = sco.get_string_operand(encoding.get());
 
 	TRACE("M %s:", encoding->toUtf8(string).c_str());
 
 	if(1 <= tvar_index && tvar_index <= 10) {
 		tvar[tvar_index - 1] = string;
 	} else if(tvar_index == 31) {
-		sco.open(string);
+		sco.open(encoding->toUtf8(string).c_str());
 	} else if(tvar_index == 32) {
-		ags->set_cg_file(string);
+		ags->set_cg_file(encoding->toUtf8(string).c_str());
 	} else if(tvar_index == 33) {
-		mako->amus.open(string);
-		strcpy(string + strlen(string) - 3, "MDA");
-		mako->mda.open(string);
+		mako->stop_music();
+		std::string utf8_name = encoding->toUtf8(string);
+		mako->amus.open(utf8_name.c_str());
+		if (utf8_name.size() >= 3) {
+			utf8_name.replace(utf8_name.size() - 3, 3, "MDA");
+		}
+		mako->mda.open(utf8_name.c_str());
 	} else if(tvar_index == 34) {
-		// mako->amse.open(string);
+		mako->amse.open(encoding->toUtf8(string).c_str());
 	}
 }
 
@@ -627,6 +631,8 @@ void NACT_Sys3::cmd_v()
 
 	TRACE("V %d,%d:", cmd, index);
 
+	if (index < 1 || index > 30)
+		return;
 	if(cmd == 0) {
 		for(int i = 0; i < 20; i++) {
 			var[21 + i] = var_stack[index - 1][i];
@@ -638,7 +644,7 @@ void NACT_Sys3::cmd_v()
 		for(int i = 0; i < 20; i++) {
 			var_stack[index - 1][i] = var[21 + i];
 		}
-		for(int i = 0; i< 10; i++) {
+		for(int i = 0; i < 10; i++) {
 			tvar_stack[index - 1][i] = tvar[i];
 		}
 	}
@@ -826,7 +832,7 @@ void NACT_Sys3::exec_y(int cmd, int param)
 			if(param == 2) {
 				int x, y;
 				get_cursor(&x, &y);
-				M_X = (x < 0) ? x : (x > 639) ? 639 : x;
+				M_X = (x < 0) ? 0 : (x > 639) ? 639 : x;
 				M_Y = (y < 0) ? 0 : (y > 479) ? 479 : y;
 				if((RND = get_key())) {
 					wait_key_release();
@@ -902,9 +908,12 @@ void NACT_Sys3::exec_y(int cmd, int param)
 		case 228:
 		case 229:
 			{
+				if (param < 1 || param > MAX_STRVAR)
+					break;
 				draw_text(tvar[param - 1]);
 				int padlen = cmd - 220 - encoding->mbslen(tvar[param - 1]);
 				if (padlen > 0) {
+					if (padlen > 9) padlen = 9;
 					char pad[10] = "         ";
 					pad[padlen] = '\0';
 					draw_text(pad);
@@ -1074,7 +1083,7 @@ uint16 NACT_Sys3::cali()
 			if(cali[p - 1]) {
 				cali[p - 2] = cali[p - 2] / cali[p - 1];
 			} else {
-				cali[p - 2] = 0;
+				cali[p - 2] = 65535;
 			}
 			p--;
 		} else if(dat == 0x79) {
@@ -1314,8 +1323,9 @@ public:
 NACT_Sys3* NACT_Sys3::create(const Config& config, const GameId& game_id) {
 	switch (game_id.game) {
 	case GameId::TOUSHIN2:
-	case GameId::NISE_NAGURI:
 		return new NACT_Toushin2(config, game_id);
+	case GameId::NISE_NAGURI:
+		return create_patton(config, game_id);
 	case GameId::GAKUEN_KING:
 		return create_gakuen_king(config, game_id);
 	default:

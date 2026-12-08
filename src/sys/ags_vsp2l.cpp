@@ -9,6 +9,9 @@
 
 CG AGS::load_vsp2l(const std::vector<uint8_t>& data, int transparent, uint8_t flags)
 {
+	if (data.size() < 0x1a)
+		return CG();
+
 	// ヘッダ取得
 	int sx = data[0] | (data[1] << 8);
 	int sy = data[2] | (data[3] << 8);
@@ -16,6 +19,8 @@ CG AGS::load_vsp2l(const std::vector<uint8_t>& data, int transparent, uint8_t fl
 	int ey = data[6] | (data[7] << 8);
 	int width = ex - sx;
 	int height = ey - sy;
+	if (width <= 0 || height <= 0 || height > 200)
+		return CG();
 	uint8 base = 0;//(data[9] & 0x0f) << 4;
 
 	// Zコマンドの処理
@@ -38,55 +43,64 @@ CG AGS::load_vsp2l(const std::vector<uint8_t>& data, int transparent, uint8_t fl
 
 	// VSP2L展開
 	CG cg(sx * 8, sy * 2, width * 8, height * 2);
+	if (!cg.surface())
+		return cg;
 	if (transparent >= 0) {
 		sdl::SetSurfaceColorKey(cg.surface(), true, transparent | base);
 	}
 	uint8 cgdata[3][2][200], mask = 0;
-	int p = 0x1a;
+	size_t p = 0x1a;
 	memset(cgdata, 0, sizeof(cgdata));
 
 	for(int x = 0; x < width; x++) {
 		for(int pl = 0;  pl < 3; pl++) {
 			int y = 0;
-			while(y < height) {
+			while(y < height && p < data.size()) {
 				uint8 d1 = data[p++];
 				if(d1 == 0) {
+					if (p >= data.size()) break;
 					int length = data[p++] + 1;
-					for(int i = 0; i < length; i++) {
+					for(int i = 0; i < length && y < height; i++) {
 						cgdata[pl][0][y] = cgdata[pl][1][y];
 						y++;
 					}
 				} else if(d1 == 1) {
+					if (p + 2 > data.size()) break;
 					int length = data[p++] + 1;
 					uint8 d2 = data[p++];
-					for(int i = 0; i < length; i++) {
+					for(int i = 0; i < length && y < height; i++) {
 						cgdata[pl][0][y++] = d2;
 					}
 				} else if(d1 == 2) {
+					if (p + 3 > data.size()) break;
 					int length = data[p++] + 1;
 					uint8 d2 = data[p++];
 					uint8 d3 = data[p++];
-					for(int i = 0; i < length; i++) {
+					for(int i = 0; i < length && y < height; i++) {
 						cgdata[pl][0][y++] = d2;
-						cgdata[pl][0][y++] = d3;
+						if (y < height)
+							cgdata[pl][0][y++] = d3;
 					}
 				} else if(d1 == 3) {
+					if (p >= data.size()) break;
 					int length = data[p++] + 1;
-					for(int i = 0; i < length; i++) {
+					for(int i = 0; i < length && y < height; i++) {
 						cgdata[pl][0][y] = cgdata[0][0][y] ^ mask;
 						y++;
 					}
 					mask = 0;
 				} else if(d1 == 4) {
+					if (p >= data.size()) break;
 					int length = data[p++] + 1;
-					for(int i = 0; i < length; i++) {
+					for(int i = 0; i < length && y < height; i++) {
 						cgdata[pl][0][y] = cgdata[1][0][y] ^ mask;
 						y++;
 					}
 					mask = 0;
 				} else if(d1 == 5) {
+					if (p >= data.size()) break;
 					int length = data[p++] + 1;
-					for(int i = 0; i < length; i++) {
+					for(int i = 0; i < length && y < height; i++) {
 						cgdata[pl][0][y] = cgdata[2][0][y] ^ mask;
 						y++;
 					}
@@ -94,6 +108,7 @@ CG AGS::load_vsp2l(const std::vector<uint8_t>& data, int transparent, uint8_t fl
 				} else if(d1 == 6) {
 					mask = 0xff;
 				} else if(d1 == 7) {
+					if (p >= data.size()) break;
 					cgdata[pl][0][y++] = data[p++];
 				} else {
 					cgdata[pl][0][y++] = d1;

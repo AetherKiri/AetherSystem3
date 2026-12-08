@@ -1,6 +1,7 @@
 #ifndef _SCENARIO_H_
 #define _SCENARIO_H_
 
+#include <string>
 #include <utility>
 #include <vector>
 #include <stdint.h>
@@ -11,7 +12,7 @@ class Encoding;
 
 class Scenario {
 public:
-	void open(const char* file_name) { adisk.open(file_name); }
+	void open(const char* file_name);
 	bool loaded() const { return adisk.loaded(); }
 	void page_jump(int page, int addr);
 	int default_addr() {
@@ -31,6 +32,7 @@ public:
 	uint8_t fetch_command();
 	void update_cmd_addr() { cmd_addr_ = addr_; }
 
+	bool eof() const { return !data_ || addr_ < 0 || static_cast<size_t>(addr_) >= data_size_; }
 	uint8_t getd() {
         if (addr_ < 0 || static_cast<size_t>(addr_) >= data_size_)
             sys_error("Scenario read beyond page %d at %04x", page_, addr_);
@@ -43,7 +45,9 @@ public:
 	}
 	void ungetd() { addr_--; }
 	void skip_syseng_string(Encoding *enc, uint8_t terminator);
-	void get_syseng_string(char* buf, int size, Encoding *enc, uint8_t terminator);
+	int safe_mblen(Encoding *enc, uint8_t first_byte) const;
+	std::string get_syseng_string(Encoding *enc, uint8_t terminator);
+	std::string get_string_operand(Encoding *enc);
 
 	void label_call(int label);
 	size_t label_stack_size() const;
@@ -74,6 +78,7 @@ private:
 
 	Dri adisk;
 	std::vector<std::vector<uint8_t>> pages_;
+	std::vector<uint8_t> old_page_;
 	const uint8_t* data_ = nullptr;
 	size_t data_size_ = 0;
 	int page_ = 0;

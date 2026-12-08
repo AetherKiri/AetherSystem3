@@ -9,12 +9,17 @@
 
 CG AGS::load_gl3(const std::vector<uint8_t>& data, bool set_palette, int transparent, uint8_t flags)
 {
+	if (data.size() < 0x36)
+		return CG();
+
 	// ヘッダ取得
 	uint16 tmp = (data[0x30] | (data[0x31] << 8)) - 0x8000;
 	int sx = tmp % 80;
 	int sy = tmp / 80;
 	int width = data[0x32] | (data[0x33] << 8);
 	int height = data[0x34] | (data[0x35] << 8);
+	if (width <= 0 || height <= 0)
+		return CG();
 	uint8 base = 0;
 
 	// Zコマンドの処理
@@ -41,6 +46,8 @@ CG AGS::load_gl3(const std::vector<uint8_t>& data, bool set_palette, int transpa
 
 	// GL3展開
 	CG cg(sx * 8, sy, width * 8, height);
+	if (!cg.surface())
+		return cg;
 	if (transparent >= 0) {
 		sdl::SetSurfaceColorKey(cg.surface(), true, transparent | base);
 	}
@@ -51,48 +58,55 @@ CG AGS::load_gl3(const std::vector<uint8_t>& data, bool set_palette, int transpa
 	for(int y = 0; y < height; y++) {
 		for(int pl = 0; pl < 4; pl++) {
 			int x = 0;
-			while(x < width) {
+			int max_w = width < 80 ? width : 80;
+			while(x < max_w && static_cast<size_t>(p) < data.size()) {
 				uint8 d1 = data[p++];
 				if(d1 == 0x0) {
+					if (static_cast<size_t>(p) >= data.size()) break;
 					uint8 d2 = data[p++];
 					if(d2 < 0x80) {
+						if (static_cast<size_t>(p) >= data.size()) break;
 						uint8 d3 = data[p++];
-						for(int i = 0; i < d2; i++) {
+						for(int i = 0; i < d2 && x < max_w; i++) {
 							cgdata[pl][x++][0] = d3;
 						}
 					} else {
-						uint8 d3 = cgdata[pl][x + 1][2];
-						for(int i = 0; i < d2 - 0x80; i++) {
+						uint8 d3 = (x + 1 < 80) ? cgdata[pl][x + 1][2] : 0;
+						for(int i = 0; i < d2 - 0x80 && x < max_w; i++) {
 							cgdata[pl][x++][0] = d3;
 						}
 					}
 				} else if(d1 == 0x1) {
+					if (static_cast<size_t>(p) >= data.size()) break;
 					cgdata[pl][x++][0] = data[p++];
 				} else if(0x2 <= d1 && d1 <= 0x7) {
+					if (static_cast<size_t>(p) >= data.size()) break;
 					uint8 d2 = data[p++];
-					for(int i = 0; i < d1; i++) {
+					for(int i = 0; i < d1 && x < max_w; i++) {
 						cgdata[pl][x++][0] = d2;
 					}
 				} else if(0x8 <= d1 && d1 <= 0xd) {
-					uint8 d2 = cgdata[pl][x + 1][2];
-					for(int i = 0; i < d1 - 6; i++) {
+					uint8 d2 = (x + 1 < 80) ? cgdata[pl][x + 1][2] : 0;
+					for(int i = 0; i < d1 - 6 && x < max_w; i++) {
 						cgdata[pl][x++][0] = d2;
 					}
 				} else if(d1 == 0xe) {
+					if (static_cast<size_t>(p) >= data.size()) break;
 					uint8 d2 = data[p++];
-					for(int i = 0; i < d2; i++) {
+					for(int i = 0; i < d2 && x < max_w; i++) {
 						cgdata[pl][x][0] = cgdata[2][x][0];
 						x++;
 					}
 				} else if(d1 == 0xf) {
+					if (static_cast<size_t>(p) >= data.size()) break;
 					uint8 d2 = data[p++];
 					if(d2 < 0x80) {
-						for(int i = 0; i < d2; i++) {
+						for(int i = 0; i < d2 && x < max_w; i++) {
 							cgdata[pl][x][0] = cgdata[0][x][0];
 							x++;
 						}
 					} else {
-						for(int i = 0; i < d2 - 0x80; i++) {
+						for(int i = 0; i < d2 - 0x80 && x < max_w; i++) {
 							cgdata[pl][x][0] = cgdata[1][x][0];
 							x++;
 						}
@@ -104,7 +118,8 @@ CG AGS::load_gl3(const std::vector<uint8_t>& data, bool set_palette, int transpa
 		}
 
 		// Transfer to the surface
-		for (int x = 0; x < width; x++) {
+		int max_w = width < 80 ? width : 80;
+		for (int x = 0; x < max_w; x++) {
 			for (int pl = 0; pl < 4; pl++) {
 				cgdata[pl][x][2] = cgdata[pl][x][1];
 				cgdata[pl][x][1] = cgdata[pl][x][0];

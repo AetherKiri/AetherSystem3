@@ -159,7 +159,7 @@ void NACT_Sys1::cmd_branch()
 			} else if (cmd == '\'' || cmd == '"') {  // SysEng
 				sco.skip_syseng_string(encoding.get(), cmd);
 			} else if (is_message(cmd)) {
-				sco.skip(encoding->mblen(cmd) - 1);
+				sco.skip(sco.safe_mblen(encoding.get(), cmd) - 1);
 			} else {
 				sco.unknown_command(cmd);
 			}
@@ -175,6 +175,11 @@ void NACT_Sys1::cmd_open_verb()
 	TRACE("open verb-obj menu");
 	verb_obj = false;
 
+	if (menu_items.empty()) {
+		sco.jump_to(sco.default_addr());
+		return;
+	}
+
 	// 表示する動詞のチェック
 	bool chk[MAX_VERB] = {};
 	int page = 0;
@@ -182,11 +187,19 @@ void NACT_Sys1::cmd_open_verb()
 	if (game_id.is(GameId::GAKUEN_SENKI))
 		menu_window = 1;
 	int menu_max = calculate_menu_max(menu_window);
+	if (menu_max > 32) menu_max = 32;
+	if (menu_max < 2) menu_max = 2;
 
 	for (const MenuItem& item : menu_items) {
-		chk[item.verb] = true;
+		if (item.verb < MAX_VERB)
+			chk[item.verb] = true;
 	}
 	int cnt = std::count(chk, chk + MAX_VERB, true);
+	if (cnt == 0) {
+		sco.jump_to(sco.default_addr());
+		menu_items.clear();
+		return;
+	}
 
 top:
 	// メニュー項目の準備
@@ -196,7 +209,7 @@ top:
 
 	if(cnt <= menu_max) {
 		// 1ページ内に全て表示できる
-		for(int i = 0; i < MAX_VERB; i++) {
+		for(int i = 0; i < MAX_VERB && index < 32; i++) {
 			if(chk[i]) {
 				add_menu_line(caption_verb[i]);
 				id[index++] = i;
@@ -204,7 +217,7 @@ top:
 		}
 	} else {
 top2:
-		for(int i = page; i < MAX_VERB; i++) {
+		for(int i = page; i < MAX_VERB && index < 31; i++) {
 			if(chk[i]) {
 				add_menu_line(caption_verb[i]);
 				id[index++] = i;
@@ -249,6 +262,8 @@ void NACT_Sys1::cmd_open_obj(int verb)
 	bool chk[MAX_OBJ] = {};
 	int addr[MAX_OBJ], page = 0;
 
+	if (menu_max > 32) menu_max = 32;
+	if (menu_max < 3) menu_max = 3;
 	for (const MenuItem& item : menu_items) {
 		if (item.verb == verb) {
 			chk[item.obj] = true;
@@ -264,6 +279,7 @@ void NACT_Sys1::cmd_open_obj(int verb)
 	// 以後、obj=0は戻るとして扱う
 	chk[0] = false;
 	addr[0] = sco.default_addr();
+	cnt = std::count(chk, chk + MAX_OBJ, true);
 
 top:
 	// メニュー項目の準備
@@ -273,7 +289,7 @@ top:
 
 	if(cnt <= menu_max - 1) {
 		// 1ページ内に全て表示できる
-		for(int i = 0; i < MAX_OBJ; i++) {
+		for(int i = 0; i < MAX_OBJ && index < 31; i++) {
 			if(chk[i]) {
 				add_menu_line(caption_obj[i]);
 				id[index++] = i;
@@ -284,7 +300,7 @@ top:
 		id[index++] = 0;
 	} else {
 top2:
-		for(int i = page; i < MAX_OBJ; i++) {
+		for(int i = page; i < MAX_OBJ && index < 30; i++) {
 			if(chk[i]) {
 				add_menu_line(caption_obj[i]);
 				id[index++] = i;

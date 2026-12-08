@@ -8,7 +8,7 @@ from the coordinates:
     bit13 = 1 when (x + y) is odd           -> N's D02 (blocked)
     bit14 = 1 when (x * y) % 3 == 0         -> N's D01
 
-Bits 8-12 of the cell are left at 0; N derives D04 from the low byte anyway.
+Bits 8-12 of the cell are left at 0; N reports these five bits as D04.
 
 Usage:
     ./make_amap.py && dri create AMAP.DAT page1.bin page2.bin

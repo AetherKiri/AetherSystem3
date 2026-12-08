@@ -18,6 +18,11 @@ public:
 			WARNING("drmp3_init_file failed: %s", path.c_str());
 			return;
 		}
+		if (mp3.channels == 0 || mp3.channels > 2) {
+			WARNING("Unsupported MP3 channel count %u in %s", mp3.channels, path.c_str());
+			drmp3_uninit(&mp3);
+			return;
+		}
 		initialized = true;
 		spec_.freq = static_cast<int>(mp3.sampleRate);
 		spec_.format = sdl::AudioS16;
@@ -59,6 +64,12 @@ public:
 			return;
 		}
 		stb_vorbis_info info = stb_vorbis_get_info(vorbis);
+		if (info.channels <= 0 || info.channels > 2) {
+			WARNING("Unsupported OGG channel count %d in %s", info.channels, path.c_str());
+			stb_vorbis_close(vorbis);
+			vorbis = nullptr;
+			return;
+		}
 		spec_.freq = static_cast<int>(info.sample_rate);
 		spec_.format = sdl::AudioS16;
 		spec_.channels = static_cast<Uint8>(info.channels);

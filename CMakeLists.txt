@@ -284,6 +284,8 @@ target_sources(system3 PRIVATE
   src/sys/nact.cpp
   src/sys/nact_gakuenking.cpp
   src/sys/nact_input.cpp
+  src/sys/nact_patton.cpp
+  src/sys/pc98_font.cpp
   src/sys/nact_sys1.cpp
   src/sys/nact_sys2.cpp
   src/sys/nact_sys3.cpp

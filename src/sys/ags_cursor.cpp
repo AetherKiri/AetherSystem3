@@ -51,37 +51,36 @@ void AGS::load_cursor(int page, uint8_t flags)
 			}
 		}
 
-		// フォント生成
-		uint8 amask[128], xmask[128];
-		memset(amask, 0, sizeof(amask));
-		memset(xmask, 0, sizeof(xmask));
+		// フォント生成 (SDL2: mask=1 opaque, data=0 white / data=1 black)
+		uint8 data[128], mask[128];
+		memset(data, 0, sizeof(data));
+		memset(mask, 0, sizeof(mask));
 
 		for(int y = 0; y < 32; y++) {
 			for(int x = 0; x < 32; x += 8) {
-				amask[y * 4 + (x >> 3)]  = (pat[y + 1][x + 1] == 0) ? 0x80 : 0;
-				amask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 2] == 0) ? 0x40 : 0;
-				amask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 3] == 0) ? 0x20 : 0;
-				amask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 4] == 0) ? 0x10 : 0;
-				amask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 5] == 0) ? 0x08 : 0;
-				amask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 6] == 0) ? 0x04 : 0;
-				amask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 7] == 0) ? 0x02 : 0;
-				amask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 8] == 0) ? 0x01 : 0;
+				mask[y * 4 + (x >> 3)]  = (pat[y + 1][x + 1] != 0) ? 0x80 : 0;
+				mask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 2] != 0) ? 0x40 : 0;
+				mask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 3] != 0) ? 0x20 : 0;
+				mask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 4] != 0) ? 0x10 : 0;
+				mask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 5] != 0) ? 0x08 : 0;
+				mask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 6] != 0) ? 0x04 : 0;
+				mask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 7] != 0) ? 0x02 : 0;
+				mask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 8] != 0) ? 0x01 : 0;
 
-				xmask[y * 4 + (x >> 3)]  = (pat[y + 1][x + 1] == 1) ? 0x80 : 0;
-				xmask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 2] == 1) ? 0x40 : 0;
-				xmask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 3] == 1) ? 0x20 : 0;
-				xmask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 4] == 1) ? 0x10 : 0;
-				xmask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 5] == 1) ? 0x08 : 0;
-				xmask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 6] == 1) ? 0x04 : 0;
-				xmask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 7] == 1) ? 0x02 : 0;
-				xmask[y * 4 + (x >> 3)] |= (pat[y + 1][x + 8] == 1) ? 0x01 : 0;
+				data[y * 4 + (x >> 3)]  = (pat[y + 1][x + 1] == 2) ? 0x80 : 0;
+				data[y * 4 + (x >> 3)] |= (pat[y + 1][x + 2] == 2) ? 0x40 : 0;
+				data[y * 4 + (x >> 3)] |= (pat[y + 1][x + 3] == 2) ? 0x20 : 0;
+				data[y * 4 + (x >> 3)] |= (pat[y + 1][x + 4] == 2) ? 0x10 : 0;
+				data[y * 4 + (x >> 3)] |= (pat[y + 1][x + 5] == 2) ? 0x08 : 0;
+				data[y * 4 + (x >> 3)] |= (pat[y + 1][x + 6] == 2) ? 0x04 : 0;
+				data[y * 4 + (x >> 3)] |= (pat[y + 1][x + 7] == 2) ? 0x02 : 0;
+				data[y * 4 + (x >> 3)] |= (pat[y + 1][x + 8] == 2) ? 0x01 : 0;
 			}
 		}
 		if(hCursor[i]) {
 			sdl::DestroyCursor(hCursor[i]);
 		}
-		// TODO: fix amask/xmask values
-		hCursor[i] = SDL_CreateCursor(amask, xmask, 32, 32, 2, 2);
+		hCursor[i] = SDL_CreateCursor(data, mask, 32, 32, 2, 2);
 	}
 }
 

@@ -103,6 +103,8 @@ int main(int argc, char *argv[])
 			}
 		}
 		FILEIO::set_savedir(path);
+	} else {
+		FILEIO::set_savedir(".");
 	}
 
 #ifdef __EMSCRIPTEN__

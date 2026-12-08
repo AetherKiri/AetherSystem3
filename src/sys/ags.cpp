@@ -13,6 +13,7 @@
 #include "game_id.h"
 #include "config.h"
 #include "fileio.h"
+#include "debugger/debugger.h"
 
 extern SDL_Window* g_window;
 extern SDL_Renderer* g_renderer;
@@ -24,6 +25,7 @@ const uint32 SCANLINE_ALPHA = 0x38;  // 0-255
 SDL_Texture* create_scanline_texture(SDL_Renderer* renderer, int width, int height)
 {
 	SDL_Surface* sf = sdl::CreateSurface(width, height, SDL_PIXELFORMAT_ARGB8888);
+	if (!sf) return nullptr;
 	for (int y = 0; y < height; y++) {
 		uint32* p = reinterpret_cast<uint32*>(surface_line(sf, y));
 		uint32 v = y % 2 ? (SCANLINE_ALPHA << 24) : 0;
@@ -32,7 +34,7 @@ SDL_Texture* create_scanline_texture(SDL_Renderer* renderer, int width, int heig
 		}
 	}
 	SDL_Texture* tx = SDL_CreateTextureFromSurface(renderer, sf);
-	SDL_SetTextureBlendMode(tx, SDL_BLENDMODE_BLEND);
+	if (tx) SDL_SetTextureBlendMode(tx, SDL_BLENDMODE_BLEND);
 	sdl::DestroySurface(sf);
 	return tx;
 }
@@ -59,6 +61,8 @@ AGS::AGS(const Config& config, const GameId& game_id) : game_id(game_id)
 #endif
 	sdl::SetRenderLogicalPresentation(g_renderer, window_width, window_height);
 	sdlTexture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, screen_width, screen_height);
+	texture_width = screen_width;
+	texture_height = screen_height;
 	scanline_texture = NULL;
 
 	// DIBSection 8bpp
@@ -74,6 +78,7 @@ AGS::AGS(const Config& config, const GameId& game_id) : game_id(game_id)
 	if (!config.censor_list.empty())
 		load_censor_list(config.censor_list.c_str());
 
+	pc98_font.load(game_id.encoding);
 	// フォント
 #if SYSTEM3_SDL_VERSION == 2
 	if (TTF_Init() < 0)
@@ -272,6 +277,18 @@ void AGS::set_palette(int index, uint8_t r, uint8_t g, uint8_t b)
 	dirty_rect = {0, 0, screen_width, screen_height};
 }
 
+void AGS::apply_palette(int first, int count)
+{
+	if (first < 0 || first >= 256 || count <= 0 || count > 256 - first)
+		return;
+	SDL_SetPaletteColors(screen_palette, program_palette->colors + first, first, count);
+	dirty_rect = {0, 0, screen_width, screen_height};
+#ifdef ENABLE_DEBUGGER
+	if (g_debugger)
+		g_debugger->on_palette_change();
+#endif
+}
+
 std::vector<uint32_t> AGS::get_screen_palette() const
 {
 	std::vector<uint32_t> palette(256);
@@ -289,11 +306,32 @@ void AGS::invalidate_screen(int sx, int sy, int width, int height)
 	sdl::GetRectUnion(&dirty_rect, &rect, &dirty_rect);
 }
 
+void AGS::reset_textures()
+{
+	texture_width = texture_height = 0;
+}
+
 void AGS::update_screen()
 {
+	if (backgrounded || !g_renderer || screen_width <= 0 || screen_height <= 0)
+		return;
+	if (!sdlTexture || texture_width != screen_width || texture_height != screen_height) {
+		SDL_DestroyTexture(sdlTexture);
+		sdlTexture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, screen_width, screen_height);
+		if (!sdlTexture)
+			return;
+		texture_width = screen_width;
+		texture_height = screen_height;
+		if (scanline_texture) {
+			SDL_DestroyTexture(scanline_texture);
+			scanline_texture = create_scanline_texture(g_renderer, screen_width, screen_height);
+		}
+		dirty_rect = {0, 0, screen_width, screen_height};
+	}
 	if (!SDL_RectEmpty(&dirty_rect)) {
-		SDL_Surface *sf;
+		SDL_Surface *sf = nullptr;
 		SDL_LockTextureToSurface(sdlTexture, &dirty_rect, &sf);
+		if (!sf) return;
 		SDL_BlitSurface(hBmpScreen[SCREEN_FRONT], &dirty_rect, sf, NULL);
 		SDL_UnlockTexture(sdlTexture);
 		dirty_rect = {};

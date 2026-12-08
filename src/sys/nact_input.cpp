@@ -250,9 +250,13 @@ void NACT::handle_event(SDL_Event e)
 				e.tfinger.y <= 0.0f || e.tfinger.y >= 1.0f;
 			const TouchState single_touch = is_edge ? TOUCH_RBUTTON : TOUCH_LBUTTON;
 			const int live_fingers = sdl::GetNumTouchFingers(sdl::GetTouchID(e.tfinger));
-			const Uint32 now_ticks = SDL_GetTicks();
+			const Uint32 now_ticks = static_cast<Uint32>(SDL_GetTicks());
+#if SYSTEM3_SDL_VERSION == 3
+			Uint32 tap_tick = static_cast<Uint32>(SDL_NS_TO_MS(e.tfinger.timestamp));
+#else
 			Uint32 tap_tick = e.tfinger.timestamp;
-			if (tap_tick == 0 || SDL_TICKS_PASSED(tap_tick, now_ticks)) {
+#endif
+			if (tap_tick == 0 || static_cast<Sint32>(tap_tick - now_ticks) > 0) {
 				tap_tick = now_ticks;
 			}
 

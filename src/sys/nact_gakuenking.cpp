@@ -322,7 +322,8 @@ private:
 			D01 = (cell >> 14) & 1;
 			D02 = (cell >> 13) & 1;
 			D03 = cell & 0xff;
-			D04 = (cell >> 8) & 0x1f;
+			// The original N command returns the low five bits of the tile.
+			D04 = cell & 0x1f;
 		}
 	}
 

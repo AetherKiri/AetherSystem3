@@ -39,12 +39,17 @@ using GamepadAxis = SDL_GameControllerAxis;
 
 inline constexpr Uint32 INIT_GAMEPAD = SDL_INIT_GAMECONTROLLER;
 inline constexpr Uint32 EVENT_QUIT = SDL_QUIT;
+inline constexpr Uint32 EVENT_KEY_DOWN = SDL_KEYDOWN;
 inline constexpr Uint32 EVENT_KEY_UP = SDL_KEYUP;
+inline constexpr Uint32 EVENT_MOUSE_BUTTON_DOWN = SDL_MOUSEBUTTONDOWN;
+inline constexpr Uint32 EVENT_MOUSE_BUTTON_UP = SDL_MOUSEBUTTONUP;
 inline constexpr Uint32 EVENT_MOUSE_MOTION = SDL_MOUSEMOTION;
 inline constexpr Uint32 EVENT_MOUSE_WHEEL = SDL_MOUSEWHEEL;
+inline constexpr Uint32 EVENT_TEXT_INPUT = SDL_TEXTINPUT;
 inline constexpr Uint32 EVENT_FINGER_DOWN = SDL_FINGERDOWN;
 inline constexpr Uint32 EVENT_FINGER_UP = SDL_FINGERUP;
 inline constexpr Uint32 EVENT_FINGER_MOTION = SDL_FINGERMOTION;
+inline constexpr int SCANCODE_COUNT = SDL_NUM_SCANCODES;
 inline constexpr SDL_WindowFlags WINDOW_FULLSCREEN = SDL_WINDOW_FULLSCREEN_DESKTOP;
 inline constexpr SDL_AudioFormat AudioS16 = AUDIO_S16SYS;
 inline constexpr GamepadButton GAMEPAD_BUTTON_DPAD_UP = SDL_CONTROLLER_BUTTON_DPAD_UP;
@@ -69,12 +74,17 @@ using GamepadAxis = SDL_GamepadAxis;
 
 inline constexpr Uint32 INIT_GAMEPAD = SDL_INIT_GAMEPAD;
 inline constexpr Uint32 EVENT_QUIT = SDL_EVENT_QUIT;
+inline constexpr Uint32 EVENT_KEY_DOWN = SDL_EVENT_KEY_DOWN;
 inline constexpr Uint32 EVENT_KEY_UP = SDL_EVENT_KEY_UP;
+inline constexpr Uint32 EVENT_MOUSE_BUTTON_DOWN = SDL_EVENT_MOUSE_BUTTON_DOWN;
+inline constexpr Uint32 EVENT_MOUSE_BUTTON_UP = SDL_EVENT_MOUSE_BUTTON_UP;
 inline constexpr Uint32 EVENT_MOUSE_MOTION = SDL_EVENT_MOUSE_MOTION;
 inline constexpr Uint32 EVENT_MOUSE_WHEEL = SDL_EVENT_MOUSE_WHEEL;
+inline constexpr Uint32 EVENT_TEXT_INPUT = SDL_EVENT_TEXT_INPUT;
 inline constexpr Uint32 EVENT_FINGER_DOWN = SDL_EVENT_FINGER_DOWN;
 inline constexpr Uint32 EVENT_FINGER_UP = SDL_EVENT_FINGER_UP;
 inline constexpr Uint32 EVENT_FINGER_MOTION = SDL_EVENT_FINGER_MOTION;
+inline constexpr int SCANCODE_COUNT = SDL_SCANCODE_COUNT;
 inline constexpr SDL_WindowFlags WINDOW_FULLSCREEN = SDL_WINDOW_FULLSCREEN;
 inline constexpr SDL_AudioFormat AudioS16 = SDL_AUDIO_S16;
 inline constexpr GamepadButton GAMEPAD_BUTTON_DPAD_UP = SDL_GAMEPAD_BUTTON_DPAD_UP;
@@ -197,6 +207,15 @@ inline SDL_TouchID GetTouchID(const SDL_TouchFingerEvent& event)
 	return event.touchId;
 #else
 	return event.touchID;
+#endif
+}
+
+inline Uint32 ButtonMask(int button)
+{
+#if SYSTEM3_SDL_VERSION == 2
+	return SDL_BUTTON(button);
+#else
+	return SDL_BUTTON_MASK(button);
 #endif
 }
 

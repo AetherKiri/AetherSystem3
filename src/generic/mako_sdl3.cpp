@@ -4,10 +4,17 @@
 	[ MAKO ]
 */
 
+#ifdef SYSTEM3_EMBEDDED
+#include "embedded.h"
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#endif
+#include <limits.h>
+#include <stdlib.h>
 #include <memory>
 #include <string>
 #include <vector>
-#include <limits.h>
 #include "sdl_compat.h"
 
 #include "mako.h"
@@ -166,6 +173,39 @@ private:
 // The audio device.  Each sound source (music, fm, pcm) creates its own
 // SDL_AudioStream and binds it to this device.
 SDL_AudioDeviceID g_device;
+bool g_audio_paused = false;
+#ifdef SYSTEM3_EMBEDDED
+std::atomic<int> audio_peak{0};
+
+void SDLCALL postmix_callback(void*, const SDL_AudioSpec*, float* buffer, int buflen)
+{
+	int peak = audio_peak.load(std::memory_order_relaxed);
+	int count = buflen / static_cast<int>(sizeof(float));
+	for (int i = 0; i < count; ++i) {
+		float sample = std::fabs(buffer[i]);
+		if (sample > 1.0f)
+			sample = 1.0f;
+		peak = std::max(peak, static_cast<int>(sample * 32767.0f));
+	}
+	audio_peak.store(peak, std::memory_order_relaxed);
+}
+#endif
+
+void open_audio_device()
+{
+	if (g_device)
+		return;
+	g_device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
+	if (!g_device)
+		return;
+#ifdef SYSTEM3_EMBEDDED
+	SDL_SetAudioPostmixCallback(g_device, postmix_callback, nullptr);
+#endif
+	if (g_audio_paused)
+		SDL_PauseAudioDevice(g_device);
+	else
+		SDL_ResumeAudioDevice(g_device);
+}
 
 std::unique_ptr<Music> music;
 std::unique_ptr<FmStream> fm;
@@ -181,12 +221,15 @@ bool pcm_input_finished;
 void SDLCALL pcm_audio_callback(void*, SDL_AudioStream* stream, int additional_amount, int /*total_amount*/)
 {
 	while (SDL_GetAudioStreamAvailable(stream) < additional_amount && !pcm_input_finished) {
-		if (pcm_loops == 0) {
+		if (pcm_loops == 0 || pcm_src.empty()) {
 			SDL_FlushAudioStream(stream);
 			pcm_input_finished = true;
 			break;
 		}
-		SDL_PutAudioStreamData(stream, pcm_src.data(), static_cast<int>(pcm_src.size()));
+		if (!SDL_PutAudioStreamData(stream, pcm_src.data(), static_cast<int>(pcm_src.size()))) {
+			pcm_input_finished = true;
+			break;
+		}
 		if (pcm_loops > 0)
 			pcm_loops--;
 	}
@@ -227,10 +270,14 @@ SDL_AudioStream* load_awav_pcm(Dri& archive, int page, std::vector<uint8_t>& src
 SDL_AudioStream* load_amse_pcm(Dri& archive, int page, std::vector<uint8_t>& src)
 {
 	std::vector<uint8_t> data = archive.load(page);
-	if (data.empty())
+	if (data.size() < 12)
 		return nullptr;
 
 	uint32_t size = SDL_Swap32LE(*reinterpret_cast<uint32_t*>(&data[8]));
+	if (size > data.size())
+		size = static_cast<uint32_t>(data.size());
+	if (size <= 12)
+		return nullptr;
 	// 4-bit PCM -> 8-bit PCM, mono, 8000Hz
 	for (uint32_t i = 12; i < size; i++) {
 		src.push_back(data[i] & 0xf0);
@@ -280,6 +327,9 @@ MAKO::MAKO(const Config& config, const GameId& game_id) :
 	next_loop(0),
 	game_id(game_id)
 {
+#ifdef SYSTEM3_EMBEDDED
+	audio_peak.store(0, std::memory_order_relaxed);
+#endif
 	if (!config.playlist.empty())
 		load_playlist(config.playlist.c_str());
 
@@ -296,11 +346,11 @@ MAKO::MAKO(const Config& config, const GameId& game_id) :
 	awav.open("AWAV.DAT");
 	amse.open("AMSE.DAT");
 	mda.open("AMUS.MDA");
-	for (int i = 1; i <= 99; i++)
+	for (int i = 0; i <= 99; i++)
 		cd_track[i] = 0;
 
 	SDL_InitSubSystem(SDL_INIT_AUDIO);
-	g_device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
+	open_audio_device();
 	if (!g_device)
 		WARNING("Cannot open audio device: %s", SDL_GetError());
 
@@ -315,14 +365,26 @@ MAKO::~MAKO()
 	stop_pcm();
 	midi.reset();
 
-	if (g_device)
+	if (g_device) {
 		SDL_CloseAudioDevice(g_device);
+		g_device = 0;
+	}
+	g_audio_paused = false;
+#ifndef __EMSCRIPTEN__
+	for (const char* p : playlist)
+		free(const_cast<char*>(p));
+	playlist.clear();
+#endif
 	SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
 
 bool MAKO::load_playlist(const char* path)
 {
+#ifdef SYSTEM3_EMBEDDED
+	FILE* fp = fopen(system3_host_path(path).c_str(), "r");
+#else
 	FILE* fp = fopen(path, "r");
+#endif
 	if (!fp) {
 		WARNING("Cannot open %s", path);
 		return false;
@@ -343,17 +405,26 @@ bool MAKO::load_playlist(const char* path)
 
 void MAKO::play_music(int page)
 {
+	if (page <= 0) {
+		stop_music();
+		return;
+	}
 	if (current_music == page)
 		return;
 
 	stop_music();
 
-	size_t track = page < 100 ? cd_track[page] : 0;
+	size_t track = (page >= 0 && page < 100) ? cd_track[page] : 0;
 	if (track && is_cd_available()) {
+		if (!g_device)
+			return;
 		if (track >= playlist.size() || !playlist[track])
 			return;
 		const char* file = playlist[track];
-#ifdef __ANDROID__
+#ifdef SYSTEM3_EMBEDDED
+		const std::string absolute = system3_host_path(file);
+		file = absolute.c_str();
+#elif defined(__ANDROID__)
 		// dr_mp3/stb_vorbis open the file via fopen, which requires an absolute
 		// path on Android.
 		char abspath[PATH_MAX];
@@ -367,8 +438,11 @@ void MAKO::play_music(int page)
 			return;
 		}
 	} else if (use_fm) {
+		if (!g_device)
+			return;
 		std::vector<uint8_t> data = amus.load(page);
-		if (data.empty())
+		if (data.size() < 4 + 9 * 4 ||
+		    (data[0] == 0 && data[1] == 0 && data[2] == 0 && data[3] == 0))
 			return;
 		fm = std::make_unique<FmStream>(g_device, std::move(data));
 	} else if (midi->is_available()) {
@@ -466,6 +540,8 @@ void MAKO::get_mark(int* mark, int* loop)
 void MAKO::play_pcm(int page, int loops)
 {
 	stop_pcm();
+	if (!g_device)
+		return;
 
 	SDL_AudioStream* stream = nullptr;
 	std::vector<uint8_t> src;
@@ -475,8 +551,11 @@ void MAKO::play_pcm(int page, int loops)
 		stream = load_amse_pcm(amse, page, src);  // Otome Senki, Gakuen King
 	if (!stream)
 		stream = load_amus_pcm(amus, page, src);  // Nise naguri
-	if (!stream)
+	if (!stream || src.empty()) {
+		if (stream)
+			SDL_DestroyAudioStream(stream);
 		return;
+	}
 
 	pcm_src = std::move(src);
 	pcm_loops = loops ? loops : -1;
@@ -513,3 +592,41 @@ bool MAKO::is_cd_available() const
 {
 	return !playlist.empty();
 }
+
+void system3_set_audio_paused(bool paused)
+{
+	g_audio_paused = paused;
+	if (!g_device)
+		return;
+	if (paused)
+		SDL_PauseAudioDevice(g_device);
+	else
+		SDL_ResumeAudioDevice(g_device);
+}
+
+void system3_handle_audio_device_removed(uint32_t dev)
+{
+	if (g_device && dev == static_cast<uint32_t>(g_device)) {
+		SDL_CloseAudioDevice(g_device);
+		g_device = 0;
+		open_audio_device();
+	}
+}
+
+void system3_retry_audio_device()
+{
+	if (!g_device && SDL_WasInit(SDL_INIT_AUDIO))
+		open_audio_device();
+}
+
+#ifdef SYSTEM3_EMBEDDED
+int system3_host_audio_peak()
+{
+	return audio_peak.load(std::memory_order_relaxed);
+}
+
+void system3_host_pause_audio(bool pause)
+{
+	system3_set_audio_paused(pause);
+}
+#endif

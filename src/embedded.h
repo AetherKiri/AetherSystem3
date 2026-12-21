@@ -1,7 +1,7 @@
 #ifndef SYSTEM3_EMBEDDED_H
 #define SYSTEM3_EMBEDDED_H
 
-#include <SDL.h>
+#include "sdl_compat.h"
 #include <string>
 
 struct system3_host {

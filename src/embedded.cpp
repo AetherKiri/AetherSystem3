@@ -20,7 +20,7 @@ uint32_t sdl_custom_event_type;
 namespace {
 const system3_host* host;
 SDL_Surface* output;
-Uint8 keys[SDL_NUM_SCANCODES];
+Uint8 keys[sdl::SCANCODE_COUNT];
 Uint32 buttons;
 std::filesystem::path game_root, save_root;
 struct SessionStopped { };
@@ -122,7 +122,7 @@ int system3_host_run(const system3_host* hooks, const char* root, const char* sa
 	texthook_set_suppression_list("");
 	SDL_DestroyRenderer(g_renderer);
 	g_renderer = nullptr;
-	SDL_FreeSurface(output);
+	sdl::DestroySurface(output);
 	output = nullptr;
 	game_root.clear();
 	save_root.clear();
@@ -149,14 +149,14 @@ int system3_host_poll_event(SDL_Event* event)
 	system3_host_checkpoint();
 	if (!host || !host->poll_event || !host->poll_event(host->user, event))
 		return 0;
-	if (event->type == SDL_KEYDOWN || event->type == SDL_KEYUP) {
-		auto code = event->key.keysym.scancode;
-		if (code > SDL_SCANCODE_UNKNOWN && code < SDL_NUM_SCANCODES)
-			keys[code] = event->type == SDL_KEYDOWN;
-	} else if (event->type == SDL_MOUSEBUTTONDOWN)
-		buttons |= SDL_BUTTON(event->button.button);
-	else if (event->type == SDL_MOUSEBUTTONUP)
-		buttons &= ~SDL_BUTTON(event->button.button);
+	if (event->type == sdl::EVENT_KEY_DOWN || event->type == sdl::EVENT_KEY_UP) {
+		auto code = sdl::GetKeyScancode(event->key);
+		if (code > SDL_SCANCODE_UNKNOWN && code < sdl::SCANCODE_COUNT)
+			keys[code] = event->type == sdl::EVENT_KEY_DOWN;
+	} else if (event->type == sdl::EVENT_MOUSE_BUTTON_DOWN)
+		buttons |= sdl::ButtonMask(event->button.button);
+	else if (event->type == sdl::EVENT_MOUSE_BUTTON_UP)
+		buttons &= ~sdl::ButtonMask(event->button.button);
 	return 1;
 }
 void system3_host_wait_event(SDL_Event* event)
@@ -174,9 +174,9 @@ void system3_host_clear_input()
 void system3_host_resize(int width, int height)
 {
 	SDL_DestroyRenderer(g_renderer);
-	SDL_FreeSurface(output);
+	sdl::DestroySurface(output);
 	g_renderer = nullptr;
-	output = SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, SDL_PIXELFORMAT_RGBA32);
+	output = sdl::CreateSurface(width, height, SDL_PIXELFORMAT_RGBA32);
 	if (!output || !(g_renderer = SDL_CreateSoftwareRenderer(output)))
 		sys_error("Cannot create System3 renderer: %s", SDL_GetError());
 }

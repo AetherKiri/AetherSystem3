@@ -545,7 +545,7 @@ void NACT_Sys2::cmd_m()
 {
 	std::string string = sco.get_string_operand(encoding.get());
 
-	TRACE("M %s:", encoding->toUtf8(string).c_str());
+	TRACE("M %s:", encoding->toUtf8(string.c_str()).c_str());
 
 	if(1 <= tvar_index && tvar_index <= 10) {
 		tvar[tvar_index - 1] = string;

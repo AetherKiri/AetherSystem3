@@ -216,8 +216,8 @@ void NACT::handle_event(SDL_Event e)
 #endif
 
 #ifdef SYSTEM3_EMBEDDED
-	case SDL_MOUSEBUTTONDOWN:
-	case SDL_MOUSEBUTTONUP:
+	case sdl::EVENT_MOUSE_BUTTON_DOWN:
+	case sdl::EVENT_MOUSE_BUTTON_UP:
 		mousex = e.button.x * ags->screen_width / ags->window_width;
 		mousey = e.button.y * ags->screen_height / ags->window_height;
 		break;

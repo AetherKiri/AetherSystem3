@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #ifndef _GAMEID_H_
 #define _GAMEID_H_
 

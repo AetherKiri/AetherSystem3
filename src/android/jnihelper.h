@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #ifndef _JNIHELPER_H_
 #define _JNIHELPER_H_
 

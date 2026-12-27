@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #ifndef _TEXTHOOK_H_
 #define _TEXTHOOK_H_
 

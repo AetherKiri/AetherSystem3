@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #ifndef MUSIC_DECODER_H_
 #define MUSIC_DECODER_H_
 

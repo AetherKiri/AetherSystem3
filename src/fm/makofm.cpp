@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #include "makofm.h"
 #include <algorithm>
 #include <assert.h>

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #ifndef SYSTEM3_TTF_COMPAT_H_
 #define SYSTEM3_TTF_COMPAT_H_
 

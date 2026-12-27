@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #if SYSTEM3_SDL_VERSION == 3
 #include <SDL3/SDL_main.h>
 #endif

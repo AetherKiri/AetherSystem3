@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #include "mako_ymfm.h"
 #include <algorithm>
 #include <assert.h>

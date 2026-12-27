@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #define JSON_USE_IMPLICIT_CONVERSIONS 0
 
 #include "debugger/frontend.h"

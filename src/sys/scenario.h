@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #ifndef _SCENARIO_H_
 #define _SCENARIO_H_
 

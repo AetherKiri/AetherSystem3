@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #ifndef _DEBUG_INFO_H_
 #define _DEBUG_INFO_H_
 

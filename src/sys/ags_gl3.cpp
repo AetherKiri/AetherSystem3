@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 /*
 	ALICE SOFT SYSTEM 1 for Win32
 

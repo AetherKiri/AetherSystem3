@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #ifndef MAKOYMFM_H_
 #define MAKOYMFM_H_
 

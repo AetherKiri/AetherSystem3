@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #ifndef CONFIG_H_
 #define CONFIG_H_
 

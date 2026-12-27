@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #include "debugger/frontend.h"
 #include <stdio.h>
 #include "debugger/debug_info.h"

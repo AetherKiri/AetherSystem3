@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #include "debugger/debug_info.h"
 #include <algorithm>
 #include <stdint.h>

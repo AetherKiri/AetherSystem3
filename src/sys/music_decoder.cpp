@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #include "music_decoder.h"
 #include <algorithm>
 #include <array>

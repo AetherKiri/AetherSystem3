@@ -51,9 +51,9 @@ Note: This ZIP format is also compatible with
 ## Building from Source
 
 ### Using Android Studio
-Clone this repository along with its submodules:
+Clone the Aether branch. CMake downloads the pinned ymfm sources during configuration.
 ```sh
-git clone --recurse-submodules https://github.com/kichikuou/system3-sdl2.git
+git clone --branch aether https://github.com/AetherKiri/AetherSystem3.git system3-sdl2
 ```
 
 Next, open the `system3-sdl2/android` directory as an Android Studio project.
@@ -77,7 +77,7 @@ $ANDROID_SDK_ROOT/cmdline-tools/tools/bin/sdkmanager ndk-bundle 'cmake;3.22.1'
 export ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk-bundle
 
 # Clone and build system3-sdl2
-git clone --recurse-submodules https://github.com/kichikuou/system3-sdl2.git
+git clone --branch aether https://github.com/AetherKiri/AetherSystem3.git system3-sdl2
 cd system3-sdl2/android
 ./gradlew build  # or ./gradlew installDebug if you have a connected device
 ```

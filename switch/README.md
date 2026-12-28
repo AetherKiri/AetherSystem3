@@ -8,7 +8,6 @@ Prerequisites:
 - SDL2 and SDL2_ttf Switch ports (switch-sdl2, switch-sdl2_ttf)
 
 ```sh
-git submodule update --init
 sudo (dkp-)pacman -S switch-dev switch-sdl2 switch-sdl2_ttf
 mkdir -p out/debug
 cd out/debug

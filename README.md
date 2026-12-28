@@ -2,7 +2,7 @@
 
 The `aether` branch carries the native host interface used by Aether. Keep
 `master` reserved for upstream synchronization. Aether pins this checkout as
-`packages/system3`; initialize it recursively for `deps/ymfm`.
+`packages/AetherSystem3` and supplies ymfm through a vcpkg overlay port. Standalone builds download the same pinned archive when the package is unavailable.
 
 The embedded target uses SDL2 software rendering to an RGBA surface inside the
 Aether window. Its worker has a private input queue, cooperative stop/pause,
@@ -148,7 +148,6 @@ SDL2 is used by default. Pass CMake option `-DSYSTEM3_SDL_VERSION=3` to select S
 ### Linux (Debian, Ubuntu)
 
 ```bash
-$ git submodule update --init
 $ sudo apt install g++ cmake libsdl2-dev libsdl2-ttf-dev librtmidi-dev nlohmann-json3-dev
 $ mkdir -p out/debug
 $ cd out/debug
@@ -162,7 +161,6 @@ For SDL3, install `libsdl3-dev libsdl3-ttf-dev` and use `-DSYSTEM3_SDL_VERSION=3
 ### MacOS
 
 ```bash
-$ git submodule update --init
 $ brew install cmake pkg-config sdl2 sdl2_ttf rtmidi nlohmann-json
 $ mkdir -p out/debug
 $ cd out/debug
@@ -176,7 +174,6 @@ For SDL3, install `sdl3 sdl3_ttf` and use `-DSYSTEM3_SDL_VERSION=3`.
 ### Windows (MSYS2)
 
 ```bash
-$ git submodule update --init
 $ pacman -S make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-SDL2 mingw-w64-ucrt-x86_64-SDL2_ttf mingw-w64-ucrt-x86_64-rtmidi mingw-w64-ucrt-x86_64-nlohmann-json
 $ mkdir -p out/debug
 $ cd out/debug
@@ -208,7 +205,6 @@ To run a game, copy these files to the game folder, then run `system3.exe`.
 ### Emscripten
 
 ```bash
-$ git submodule update --init
 $ mkdir -p out/wasm
 $ cd out/wasm
 $ emcmake cmake -DCMAKE_BUILD_TYPE=Release -DSYSTEM3_SDL_VERSION=2 ../../

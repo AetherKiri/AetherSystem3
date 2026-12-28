@@ -49,16 +49,28 @@ if (MSVC)
   option(BUILD_SHARED_LIBS "Build as shared library" OFF)
 endif ()
 
-add_library(ymfm
-  deps/ymfm/src/ymfm_opn.cpp
-  deps/ymfm/src/ymfm_adpcm.cpp
-  deps/ymfm/src/ymfm_ssg.cpp)
-target_include_directories(ymfm PUBLIC deps/ymfm/src)
-# Suppress false-positive -Warray-bounds in ymfm_fm.ipp.
-if (NOT MSVC)
-  target_compile_options(ymfm PRIVATE -Wno-array-bounds)
+find_package(ymfm CONFIG QUIET)
+if(NOT TARGET ymfm::ymfm)
+  # Standalone builds without Aether's overlay ports use the same pinned archive.
+  include(FetchContent)
+  if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+  endif()
+  FetchContent_Declare(ymfm
+    URL https://codeload.github.com/aaronsgiles/ymfm/tar.gz/16e1d4281a59a60e589cf21f6b93329a8be5ff7a
+    URL_HASH SHA256=4cc6e71c6ea74c5ffc8a969911aa75a88ee99f64cb4c5a9e593d27808429b963)
+  FetchContent_MakeAvailable(ymfm)
+  add_library(ymfm STATIC
+    "${ymfm_SOURCE_DIR}/src/ymfm_opn.cpp"
+    "${ymfm_SOURCE_DIR}/src/ymfm_adpcm.cpp"
+    "${ymfm_SOURCE_DIR}/src/ymfm_ssg.cpp")
+  target_include_directories(ymfm PUBLIC "${ymfm_SOURCE_DIR}/src")
+  set_target_properties(ymfm PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  if(NOT MSVC)
+    target_compile_options(ymfm PRIVATE -Wno-array-bounds)
+  endif()
+  add_library(ymfm::ymfm ALIAS ymfm)
 endif()
-
 
 if (ANDROID)
   if (NOT SYSTEM3_SDL_VERSION STREQUAL "3")
@@ -72,7 +84,7 @@ if (ANDROID)
     )
   find_library(ndk_log log)
   target_link_libraries(system3_sdl INTERFACE SDL3::SDL3 SDL3_ttf::SDL3_ttf)
-  target_link_libraries(system3 PRIVATE ymfm ${ndk_log})
+  target_link_libraries(system3 PRIVATE ymfm::ymfm ${ndk_log})
 
 elseif (EMSCRIPTEN)
   option(JSPI "Use JavaScript Promise Integration instead of Asyncify" OFF)
@@ -91,7 +103,7 @@ elseif (EMSCRIPTEN)
   endif()
   target_compile_options(system3_sdl INTERFACE ${LIBS})
   target_link_options(system3_sdl INTERFACE ${LIBS})
-  target_link_libraries(system3 PRIVATE idbfs.js ymfm)
+  target_link_libraries(system3 PRIVATE idbfs.js ymfm::ymfm)
 
   # Without optimizations, Asyncify generates very large code.
   list(APPEND CMAKE_EXE_LINKER_FLAGS_DEBUG "-O1")
@@ -120,7 +132,7 @@ elseif (EMSCRIPTEN)
 
 else()  # NOT (ANDROID OR EMSCRIPTEN)
   add_executable(system3)
-  target_link_libraries(system3 PRIVATE ymfm)
+  target_link_libraries(system3 PRIVATE ymfm::ymfm)
 
   if (MSVC)
     include(FetchContent)

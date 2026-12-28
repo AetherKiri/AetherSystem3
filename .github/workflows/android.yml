@@ -1,29 +1,49 @@
 name: Android Build
 on: [push, pull_request]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
     name: Android SDL3
+    env:
+      SIGN_RELEASE: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/aether' || github.ref_type == 'tag') }}
 
     steps:
     - uses: actions/checkout@v6
+      with:
+        persist-credentials: false
 
     - name: Install Deps
       run: sudo apt install ninja-build
 
     - name: Build
-      run: |
-        cd android
-        echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > keystore.jks
-        JAVA_HOME=$JAVA_HOME_17_X64 ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk-bundle ./gradlew assembleRelease
+      id: build
+      working-directory: android
       env:
-        KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-        KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        KEYSTORE_BASE64: ${{ env.SIGN_RELEASE == 'true' && secrets.KEYSTORE_BASE64 || '' }}
+        KEY_ALIAS: ${{ env.SIGN_RELEASE == 'true' && secrets.KEY_ALIAS || '' }}
+        KEY_PASSWORD: ${{ env.SIGN_RELEASE == 'true' && secrets.KEY_PASSWORD || '' }}
+        KEYSTORE_PASSWORD: ${{ env.SIGN_RELEASE == 'true' && secrets.KEYSTORE_PASSWORD || '' }}
+      run: |
+        # Gradle enables signing whenever the keystore exists.
+        if [[ -n "$KEYSTORE_BASE64" ]]; then
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > keystore.jks
+          test -s keystore.jks
+          echo 'apk=app-release.apk' >> "$GITHUB_OUTPUT"
+        else
+          test ! -e keystore.jks
+          echo 'apk=app-release-unsigned.apk' >> "$GITHUB_OUTPUT"
+        fi
+        unset KEYSTORE_BASE64
+        JAVA_HOME=$JAVA_HOME_17_X64 ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk-bundle ./gradlew assembleRelease
 
     - name: Upload artifacts
       uses: actions/upload-artifact@v7
       with:
-        path: android/app/build/outputs/apk/release/app-release.apk
+        path: android/app/build/outputs/apk/release/${{ steps.build.outputs.apk }}
+        if-no-files-found: error
         archive: false

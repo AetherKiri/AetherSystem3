@@ -31,8 +31,6 @@ jobs:
 
     - name: Checkout
       uses: actions/checkout@v6
-      with:
-        submodules: true
 
     - name: Copy licenses
       run: |
@@ -40,7 +38,7 @@ jobs:
         mkdir dist
         cp -r /ucrt64/share/licenses dist/
         cp resources/fonts/*.license dist/licenses/
-        cp deps/ymfm/LICENSE dist/licenses/ymfm.license
+        cp deps/ymfm.LICENSE dist/licenses/ymfm.license
 
     - name: Install dev dependencies
       run: pacboy --noconfirm -S --needed gcc:p cmake:p ninja:p

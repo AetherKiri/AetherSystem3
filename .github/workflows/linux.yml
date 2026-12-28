@@ -12,8 +12,6 @@ jobs:
     name: Linux SDL${{ matrix.sdl-version }} ${{ matrix.build-type }}
     steps:
     - uses: actions/checkout@v6
-      with:
-        submodules: true
 
     - name: Install Deps
       run: |
